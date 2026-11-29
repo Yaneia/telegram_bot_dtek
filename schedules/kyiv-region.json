@@ -1,7 +1,7 @@
 {
   "regionId": "kyiv-region",
   "regionAffiliation": "Київська обл.",
-  "lastUpdated": "2026-11-29T16:54:56.006Z",
+  "lastUpdated": "2026-11-29T17:10:13.596Z",
   "fact": {
     "data": {
       "1795903200": {
@@ -2701,7 +2701,7 @@
   "lastUpdateStatus": {
     "status": "parsed",
     "ok": true,
-    "at": "2026-11-29T16:54:56.006Z",
+    "at": "2026-11-29T17:10:13.596Z",
     "attempt": 1
   }
 }
