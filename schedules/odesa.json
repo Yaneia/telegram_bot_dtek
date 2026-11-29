@@ -1,7 +1,7 @@
 {
   "regionId": "odesa",
   "regionAffiliation": "Одеська обл.",
-  "lastUpdated": "2026-11-29T23:17:23.460Z",
+  "lastUpdated": "2026-11-29T23:32:05.330Z",
   "fact": {
     "data": {
       "1795989600": {
@@ -2701,7 +2701,7 @@
   "lastUpdateStatus": {
     "status": "parsed",
     "ok": true,
-    "at": "2026-11-29T23:17:23.460Z",
+    "at": "2026-11-29T23:32:05.330Z",
     "attempt": 1
   }
 }
