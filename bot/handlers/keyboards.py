@@ -11,7 +11,13 @@ from __future__ import annotations
 from typing import Any, List, Optional
 
 try:
-    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo  # type: ignore[import-untyped]
+    from aiogram.types import (  # type: ignore[import-untyped]
+        InlineKeyboardButton,
+        InlineKeyboardMarkup,
+        KeyboardButton,
+        ReplyKeyboardMarkup,
+        WebAppInfo,
+    )
     _AIOGRAM_AVAILABLE = True
 except ImportError:
     _AIOGRAM_AVAILABLE = False
@@ -46,6 +52,42 @@ except ImportError:
         def __repr__(self) -> str:
             return f"InlineKeyboardMarkup(rows={len(self.inline_keyboard)})"
 
+    class KeyboardButton:  # type: ignore[no-redef]
+        def __init__(
+            self,
+            text: str,
+            web_app: Optional[WebAppInfo] = None,
+        ) -> None:
+            self.text = text
+            self.web_app = web_app
+
+        def __repr__(self) -> str:
+            return f"KeyboardButton(text={self.text!r})"
+
+    class ReplyKeyboardMarkup:  # type: ignore[no-redef]
+        def __init__(
+            self,
+            keyboard: List[List[KeyboardButton]],
+            resize_keyboard: bool = True,
+            is_persistent: bool = True,
+            **kwargs: Any,
+        ) -> None:
+            self.keyboard = keyboard
+            self.resize_keyboard = resize_keyboard
+            self.is_persistent = is_persistent
+
+        def __repr__(self) -> str:
+            return f"ReplyKeyboardMarkup(rows={len(self.keyboard)})"
+
+
+# Reply keyboard button labels
+BTN_STATUS = "⚡ Графік"
+BTN_TOMORROW = "📅 На завтра"
+BTN_SLOTS = "📍 Мої черги"
+BTN_SETTINGS = "⚙️ Налаштування"
+BTN_TMA = "📱 Mini App"
+BTN_HELP = "❓ Довідка"
+
 
 # ============================================================================
 # KEYBOARD BUILDERS
@@ -58,6 +100,34 @@ def _tma_button(text: str, tma_url: str, is_group: bool = False) -> InlineKeyboa
     return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=tma_url))
 
 
+def build_reply_menu_keyboard(
+    tma_url: Optional[str] = None,
+    is_group: bool = False,
+) -> Optional[ReplyKeyboardMarkup]:
+    """Build persistent bottom reply keyboard for private chats."""
+    if is_group:
+        return None
+
+    row1 = [
+        KeyboardButton(text=BTN_STATUS),
+        KeyboardButton(text=BTN_TOMORROW),
+    ]
+    row2 = [
+        KeyboardButton(text=BTN_SLOTS),
+        KeyboardButton(text=BTN_SETTINGS),
+    ]
+    row3: List[KeyboardButton] = []
+    if tma_url:
+        row3.append(KeyboardButton(text=BTN_TMA, web_app=WebAppInfo(url=tma_url)))
+    row3.append(KeyboardButton(text=BTN_HELP))
+
+    return ReplyKeyboardMarkup(
+        keyboard=[row1, row2, row3],
+        resize_keyboard=True,
+        is_persistent=True,
+    )
+
+
 def build_status_keyboard(
     tma_url: str,
     current_mode: str = "image",
@@ -66,14 +136,14 @@ def build_status_keyboard(
     has_tomorrow: bool = False,
     tomorrow_str: Optional[str] = None,
 ) -> InlineKeyboardMarkup:
-    """Build timeline presentation keyboard with TMA WebAppInfo button and actions."""
+    """Build timeline presentation inline keyboard (in-place refresh/mode/date controls)."""
     toggle_text = "📝 Текстовий режим" if current_mode == "image" else "🖼 Графічний режим"
 
-    keyboard = [
-        [
-            _tma_button("📱 Відкрити інтерактивний графік (TMA)", tma_url, is_group=is_group)
-        ],
-    ]
+    keyboard: List[List[InlineKeyboardButton]] = []
+    if is_group:
+        keyboard.append([
+            _tma_button("📱 Відкрити інтерактивний графік (TMA)", tma_url, is_group=True)
+        ])
     if has_tomorrow and tomorrow_str:
         if target_date == tomorrow_str:
             keyboard.append([
@@ -84,16 +154,15 @@ def build_status_keyboard(
                 InlineKeyboardButton(text="📅 Графік на завтра", callback_data=f"status_date:{tomorrow_str}"),
             ])
     refresh_cb = f"status_date:{target_date}" if target_date else "refresh_schedule"
-    keyboard.extend([
-        [
-            InlineKeyboardButton(text="🔄 Оновити", callback_data=refresh_cb),
-            InlineKeyboardButton(text=toggle_text, callback_data="toggle_render_mode"),
-        ],
-        [
+    keyboard.append([
+        InlineKeyboardButton(text="🔄 Оновити", callback_data=refresh_cb),
+        InlineKeyboardButton(text=toggle_text, callback_data="toggle_render_mode"),
+    ])
+    if is_group:
+        keyboard.append([
             InlineKeyboardButton(text="📍 Мої черги", callback_data="menu_slots"),
             InlineKeyboardButton(text="⚙️ Налаштування", callback_data="menu_settings"),
-        ],
-    ])
+        ])
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
 
 
@@ -347,7 +416,16 @@ get_help_keyboard = build_help_keyboard
 __all__ = [
     "InlineKeyboardMarkup",
     "InlineKeyboardButton",
+    "KeyboardButton",
+    "ReplyKeyboardMarkup",
     "WebAppInfo",
+    "BTN_STATUS",
+    "BTN_TOMORROW",
+    "BTN_SLOTS",
+    "BTN_SETTINGS",
+    "BTN_TMA",
+    "BTN_HELP",
+    "build_reply_menu_keyboard",
     "build_status_keyboard",
     "build_main_menu_keyboard",
     "build_onboarding_keyboard",

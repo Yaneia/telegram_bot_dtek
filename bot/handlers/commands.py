@@ -17,9 +17,15 @@ from bot.config import get_settings
 from bot.database.connection import DatabaseConnectionManager
 from bot.database.repository import DatabaseRepository
 from bot.handlers.keyboards import (
+    BTN_HELP,
+    BTN_SETTINGS,
+    BTN_SLOTS,
+    BTN_STATUS,
+    BTN_TOMORROW,
     build_help_keyboard,
     build_main_menu_keyboard,
     build_onboarding_keyboard,
+    build_reply_menu_keyboard,
     build_settings_keyboard,
     build_slots_keyboard,
     build_status_keyboard,
@@ -231,11 +237,17 @@ async def cmd_start(
                 "Використовуйте /status для перегляду оновленого графіка.",
             ])
 
+            settings = get_settings()
+            markup = (
+                build_main_menu_keyboard(settings.WEBAPP_URL, is_group=True)
+                if is_group
+                else build_reply_menu_keyboard(settings.WEBAPP_URL, is_group=False)
+            )
             if hasattr(message, "answer"):
                 await message.answer(
                     "\n".join(msg_lines),
                     parse_mode="HTML",
-                    reply_markup=build_main_menu_keyboard(get_settings().WEBAPP_URL, is_group=is_group),
+                    reply_markup=markup,
                 )
             return
         except Exception as exc:
@@ -257,11 +269,16 @@ async def cmd_start(
         "• /help — довідка та позначення кольорів"
     )
 
+    welcome_markup = (
+        build_main_menu_keyboard(settings.WEBAPP_URL, is_group=True)
+        if is_group
+        else build_reply_menu_keyboard(settings.WEBAPP_URL, is_group=False)
+    )
     if hasattr(message, "answer"):
         await message.answer(
             welcome_text,
             parse_mode="HTML",
-            reply_markup=build_main_menu_keyboard(settings.WEBAPP_URL, is_group=is_group),
+            reply_markup=welcome_markup,
         )
 
 
@@ -492,12 +509,64 @@ async def cmd_help(message: Any, **kwargs: Any) -> None:
     )
 
     _, _, _, is_group, _, _ = resolve_chat_scope(message)
+    help_markup = (
+        build_help_keyboard(settings.WEBAPP_URL, is_group=True)
+        if is_group
+        else build_reply_menu_keyboard(settings.WEBAPP_URL, is_group=False)
+    )
     if hasattr(message, "answer"):
         await message.answer(
             help_text,
             parse_mode="HTML",
-            reply_markup=build_help_keyboard(settings.WEBAPP_URL, is_group=is_group),
+            reply_markup=help_markup,
         )
+
+
+# ============================================================================
+# REPLY KEYBOARD BUTTON HANDLERS
+# ============================================================================
+
+if _AIOGRAM_AVAILABLE:
+    @router.message(F.text == BTN_STATUS)
+    async def reply_btn_status(
+        message: Any,
+        db: Optional[DatabaseRepository] = None,
+        scraper: Optional[ScraperCascade] = None,
+        bot: Optional[Any] = None,
+        **kwargs: Any,
+    ) -> None:
+        await cmd_status(message, db=db, scraper=scraper, bot=bot, **kwargs)
+
+    @router.message(F.text == BTN_TOMORROW)
+    async def reply_btn_tomorrow(
+        message: Any,
+        db: Optional[DatabaseRepository] = None,
+        scraper: Optional[ScraperCascade] = None,
+        bot: Optional[Any] = None,
+        **kwargs: Any,
+    ) -> None:
+        tomorrow_str = (datetime.now(KYIV_TZ) + timedelta(days=1)).strftime("%Y-%m-%d")
+        await cmd_status(message, db=db, scraper=scraper, bot=bot, target_date=tomorrow_str, **kwargs)
+
+    @router.message(F.text == BTN_SLOTS)
+    async def reply_btn_slots(
+        message: Any,
+        db: Optional[DatabaseRepository] = None,
+        **kwargs: Any,
+    ) -> None:
+        await cmd_slots(message, db=db, **kwargs)
+
+    @router.message(F.text == BTN_SETTINGS)
+    async def reply_btn_settings(
+        message: Any,
+        db: Optional[DatabaseRepository] = None,
+        **kwargs: Any,
+    ) -> None:
+        await cmd_settings(message, db=db, **kwargs)
+
+    @router.message(F.text == BTN_HELP)
+    async def reply_btn_help(message: Any, **kwargs: Any) -> None:
+        await cmd_help(message, **kwargs)
 
 
 __all__ = [

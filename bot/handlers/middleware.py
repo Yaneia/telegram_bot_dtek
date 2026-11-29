@@ -11,6 +11,15 @@ import logging
 from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from bot.handlers.commands import _get_db, resolve_chat_scope
+from bot.handlers.keyboards import BTN_HELP, BTN_SETTINGS, BTN_SLOTS, BTN_STATUS, BTN_TOMORROW
+
+_REPLY_BUTTON_ACTIONS = {
+    BTN_STATUS: "/status",
+    BTN_TOMORROW: "/tomorrow",
+    BTN_SLOTS: "/slots",
+    BTN_SETTINGS: "/settings",
+    BTN_HELP: "/help",
+}
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +52,8 @@ def classify_usage_event(event: Any) -> Optional[Tuple[int, str, str]]:
             if cmd == "/start" and len(parts) > 1 and parts[1].startswith("sync_"):
                 return user_id, "webapp", "tma_sync"
             return user_id, "command", cmd
+        if stripped in _REPLY_BUTTON_ACTIONS:
+            return user_id, "command", _REPLY_BUTTON_ACTIONS[stripped]
         return None
 
     # CallbackQuery events
