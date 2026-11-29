@@ -1,7 +1,7 @@
 {
   "regionId": "dnipro",
   "regionAffiliation": "Дніпропетровська обл.",
-  "lastUpdated": "2026-11-29T20:46:51.915Z",
+  "lastUpdated": "2026-11-29T21:01:45.078Z",
   "fact": {
     "data": {
       "1795903200": {
@@ -7779,7 +7779,7 @@
   "lastUpdateStatus": {
     "status": "parsed",
     "ok": true,
-    "at": "2026-11-29T20:46:51.915Z",
+    "at": "2026-11-29T21:01:45.078Z",
     "attempt": 1
   }
 }
