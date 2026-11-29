@@ -248,9 +248,10 @@ async def cb_slot_region(query: Any, **kwargs: Any) -> None:
     slot_num = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
     region_code = parts[2] if len(parts) > 2 else "kyiv"
 
+    max_grp = 18 if region_code == "dnipro" else 6
     text = (
         f"📍 <b>Слот {slot_num}</b> | Регіон: <code>{region_code}</code>\n\n"
-        "Оберіть номер вашої групи (черги 1..6):"
+        f"Оберіть номер вашої групи (черги 1..{max_grp}):"
     )
     msg = getattr(query, "message", None)
     if msg and hasattr(msg, "edit_text"):

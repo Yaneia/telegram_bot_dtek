@@ -223,39 +223,47 @@ def build_region_keyboard(slot_number: int) -> InlineKeyboardMarkup:
 
 
 def build_group_keyboard(slot_number: int, region_code: str) -> InlineKeyboardMarkup:
-    """Build group selection keyboard (1 through 6)."""
-    row1 = [
-        InlineKeyboardButton(text="1", callback_data=f"slot_grp:{slot_number}:{region_code}:1"),
-        InlineKeyboardButton(text="2", callback_data=f"slot_grp:{slot_number}:{region_code}:2"),
-        InlineKeyboardButton(text="3", callback_data=f"slot_grp:{slot_number}:{region_code}:3"),
-    ]
-    row2 = [
-        InlineKeyboardButton(text="4", callback_data=f"slot_grp:{slot_number}:{region_code}:4"),
-        InlineKeyboardButton(text="5", callback_data=f"slot_grp:{slot_number}:{region_code}:5"),
-        InlineKeyboardButton(text="6", callback_data=f"slot_grp:{slot_number}:{region_code}:6"),
-    ]
-    row3 = [
-        InlineKeyboardButton(text="🔙 Назад до регіонів", callback_data=f"slot_edit:{slot_number}"),
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=[row1, row2, row3])
+    """Build group selection keyboard (1..18 for Dnipro, 1..6 for other regions)."""
+    max_groups = 18 if region_code == "dnipro" else 6
+    per_row = 6 if max_groups > 6 else 3
+    rows: List[List[InlineKeyboardButton]] = []
+    for start in range(1, max_groups + 1, per_row):
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=str(g),
+                    callback_data=f"slot_grp:{slot_number}:{region_code}:{g}",
+                )
+                for g in range(start, min(start + per_row, max_groups + 1))
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(text="🔙 Назад до регіонів", callback_data=f"slot_edit:{slot_number}"),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def build_subgroup_keyboard(
     slot_number: int, region_code: str, group_id: int
 ) -> InlineKeyboardMarkup:
-    """Build subgroup selection keyboard (group.1 and group.2)."""
+    """Build subgroup selection keyboard (.1 for Dnipro, .1 and .2 for other regions)."""
     sub1 = f"{group_id}.1"
-    sub2 = f"{group_id}.2"
     row1 = [
         InlineKeyboardButton(
             text=f"Підгрупа {sub1}",
             callback_data=f"slot_sub:{slot_number}:{region_code}:{group_id}:{sub1}",
         ),
-        InlineKeyboardButton(
-            text=f"Підгрупа {sub2}",
-            callback_data=f"slot_sub:{slot_number}:{region_code}:{group_id}:{sub2}",
-        ),
     ]
+    if region_code != "dnipro":
+        sub2 = f"{group_id}.2"
+        row1.append(
+            InlineKeyboardButton(
+                text=f"Підгрупа {sub2}",
+                callback_data=f"slot_sub:{slot_number}:{region_code}:{group_id}:{sub2}",
+            ),
+        )
     row2 = [
         InlineKeyboardButton(
             text="🔙 Назад до груп",

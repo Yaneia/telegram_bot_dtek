@@ -190,7 +190,7 @@ class UserSlotsRepository:
         """Normalize subgroup identifiers (e.g. 'GPV1.1' -> (1, '1.1'))."""
         raw = subgroup_id.strip()
         match = re.match(
-            r"^(?:GPV|Черга|Група|Group|Subgroup)?\s*([1-6])\.([1-2])$",
+            r"^(?:GPV|Черга|Група|Group|Subgroup)?\s*(60|[1-5][0-9]|[1-9])\.([1-2])$",
             raw,
             re.IGNORECASE,
         )

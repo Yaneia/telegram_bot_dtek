@@ -94,16 +94,16 @@ class SlotConfig(_BaseClass):
     alias: str = Field(default="Моя черга", max_length=64, description="User label (Дім, Офіс)")
     region_code: Union[DSORegion, str] = Field(..., description="DSO region identifier")
     region_name: Optional[str] = Field(default=None, description="Human readable region name")
-    group_id: int = Field(..., ge=1, le=6, description="DTEK group 1 to 6")
-    subgroup_id: str = Field(..., description="Subgroup ID (e.g. '1.1', '3.2')")
+    group_id: int = Field(..., ge=1, le=60, description="DTEK group 1 to 60")
+    subgroup_id: str = Field(..., description="Subgroup ID (e.g. '1.1', '3.2', '18.1')")
 
     def _validate(self) -> None:
         if not (1 <= self.slot_number <= 2):
             raise ValueError(f"slot_number must be 1 or 2, got {self.slot_number}")
-        if not (1 <= self.group_id <= 6):
-            raise ValueError(f"group_id must be between 1 and 6, got {self.group_id}")
-        if not re.match(r"^[1-6]\.[1-2]$", self.subgroup_id):
-            raise ValueError(f"subgroup_id must match 'X.Y' (1-6, 1-2), got {self.subgroup_id}")
+        if not (1 <= self.group_id <= 60):
+            raise ValueError(f"group_id must be between 1 and 60, got {self.group_id}")
+        if not re.match(r"^(?:60|[1-5][0-9]|[1-9])\.[1-2]$", self.subgroup_id):
+            raise ValueError(f"subgroup_id must match 'X.Y' (1-60, 1-2), got {self.subgroup_id}")
 
 
 class TimelineInterval(_BaseClass):
@@ -136,8 +136,8 @@ RawScheduleInterval = TimelineInterval
 class SubgroupSchedule(_BaseClass):
     """48-slot outage schedule for a specific DTEK group/subgroup."""
 
-    group_id: int = Field(..., ge=1, le=6, description="DTEK group 1 to 6")
-    subgroup_id: str = Field(..., description="e.g. '1.1', '3.2'")
+    group_id: int = Field(..., ge=1, le=60, description="DTEK group 1 to 60")
+    subgroup_id: str = Field(..., description="e.g. '1.1', '3.2', '18.1'")
     slots: List[TimelineInterval] = Field(..., min_length=48, max_length=48, description="Exactly 48 intervals")
 
     def __init__(self, **data: Any) -> None:
@@ -149,8 +149,8 @@ class SubgroupSchedule(_BaseClass):
         super().__init__(**data)
 
     def _validate(self) -> None:
-        if not (1 <= self.group_id <= 6):
-            raise ValueError(f"group_id must be between 1 and 6, got {self.group_id}")
+        if not (1 <= self.group_id <= 60):
+            raise ValueError(f"group_id must be between 1 and 60, got {self.group_id}")
         if len(self.slots) != 48:
             raise ValueError(f"slots must contain exactly 48 items, got {len(self.slots)}")
 

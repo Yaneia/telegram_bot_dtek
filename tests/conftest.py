@@ -405,7 +405,7 @@ CREATE TABLE IF NOT EXISTS user_slots (
     slot_number INTEGER NOT NULL CHECK (slot_number IN (1, 2)),
     alias TEXT NOT NULL DEFAULT 'Моя черга',
     region_code TEXT NOT NULL CHECK (region_code IN ('kyiv', 'kyiv-region', 'dnipro', 'odesa')),
-    group_id INTEGER NOT NULL CHECK (group_id BETWEEN 1 AND 6),
+    group_id INTEGER NOT NULL CHECK (group_id BETWEEN 1 AND 60),
     subgroup_id TEXT NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

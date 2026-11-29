@@ -285,7 +285,7 @@ class ScraperCascade:
         groups: Dict[str, SubgroupSchedule] = {}
 
         for group_key, hours_dict in groups_raw.items():
-            match = re.search(r"([1-6])\.([1-2])", str(group_key))
+            match = re.search(r"(?<!\d)(60|[1-5][0-9]|[1-9])\.([1-2])(?!\d)", str(group_key))
             if match:
                 gid = int(match.group(1))
                 sgid = f"{match.group(1)}.{match.group(2)}"
@@ -403,7 +403,7 @@ class ScraperCascade:
                         sched_obj = first_preset
 
         for sg_key, hours_dict in sched_obj.items():
-            match = re.search(r"([1-6])\.([1-2])", str(sg_key))
+            match = re.search(r"(?<!\d)(60|[1-5][0-9]|[1-9])\.([1-2])(?!\d)", str(sg_key))
             if match:
                 gid = int(match.group(1))
                 sgid = f"{match.group(1)}.{match.group(2)}"

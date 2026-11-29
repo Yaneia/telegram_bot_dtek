@@ -358,9 +358,9 @@ class TMAPayload:
             else:
                 raise ValueError(f"Malformed slot sync segment: {seg!r}")
 
-            if not (1 <= grp <= 6):
+            if not (1 <= grp <= 60):
                 raise ValueError(f"Invalid group_id in sync segment: {grp}")
-            if not re.match(r"^[1-6]\.[1-2]$", subgrp):
+            if not re.match(r"^(?:60|[1-5][0-9]|[1-9])\.[1-2]$", subgrp):
                 raise ValueError(f"Invalid subgroup_id in sync segment: {subgrp}")
 
             region_enum: Union[DSORegion, str] = (

@@ -262,20 +262,20 @@ def _parse_group_subgroup(
     default_g: int,
     default_sg: str,
 ) -> Tuple[int, str]:
-    """Parse and validate group_id (1..6) and subgroup_id ('X.Y') from metadata."""
+    """Parse and validate group_id (1..60) and subgroup_id ('X.Y') from metadata."""
     raw_grp = meta.get("subgroup_id") or meta.get("group")
     gid = meta.get("group_id")
     sgid = meta.get("subgroup_id")
 
     if raw_grp:
-        match = re.search(r"([1-6])\.([1-2])", str(raw_grp))
+        match = re.search(r"(?<!\d)(60|[1-5][0-9]|[1-9])\.([1-2])(?!\d)", str(raw_grp))
         if match:
             g_val = int(match.group(1))
             sg_val = f"{match.group(1)}.{match.group(2)}"
             return g_val, sg_val
 
-    if isinstance(gid, int) and 1 <= gid <= 6:
-        if sgid and re.match(r"^[1-6]\.[1-2]$", str(sgid)):
+    if isinstance(gid, int) and 1 <= gid <= 60:
+        if sgid and re.match(r"^(?:60|[1-5][0-9]|[1-9])\.[1-2]$", str(sgid)):
             return gid, str(sgid)
         return gid, f"{gid}.1"
 
@@ -343,11 +343,11 @@ def _extract_slots_list(payload: Any) -> Tuple[List[str], Dict[str, Any]]:
     # If payload has group, parse group_id and subgroup_id
     raw_grp = metadata.get("group") or metadata.get("subgroup_id")
     if raw_grp:
-        match = re.search(r"([1-6])\.([1-2])", str(raw_grp))
+        match = re.search(r"(?<!\d)(60|[1-5][0-9]|[1-9])\.([1-2])(?!\d)", str(raw_grp))
         if match:
             if metadata.get("group_id") is None:
                 metadata["group_id"] = int(match.group(1))
-            if not metadata.get("subgroup_id") or not re.match(r"^[1-6]\.[1-2]$", str(metadata.get("subgroup_id"))):
+            if not metadata.get("subgroup_id") or not re.match(r"^(?:60|[1-5][0-9]|[1-9])\.[1-2]$", str(metadata.get("subgroup_id"))):
                 metadata["subgroup_id"] = f"{match.group(1)}.{match.group(2)}"
 
     # If payload is a single string or enum, replicate 48 times

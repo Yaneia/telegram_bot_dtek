@@ -24,8 +24,8 @@ CREATE TABLE IF NOT EXISTS user_slots (
     slot_number INTEGER NOT NULL CHECK (slot_number IN (1, 2)),
     alias TEXT NOT NULL DEFAULT 'Моя черга',
     region_code TEXT NOT NULL CHECK (region_code IN ('kyiv', 'kyiv-region', 'dnipro', 'odesa')),
-    group_id INTEGER NOT NULL CHECK (group_id BETWEEN 1 AND 6),
-    subgroup_id TEXT NOT NULL, -- '1.1' through '6.2'
+    group_id INTEGER NOT NULL CHECK (group_id BETWEEN 1 AND 60),
+    subgroup_id TEXT NOT NULL, -- '1.1' through '60.1' / '6.2'
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(user_id, slot_number)
@@ -123,6 +123,35 @@ async def init_db(conn: Union[aiosqlite.Connection, Any]) -> None:
             )
         except Exception:
             pass
+        # Migrate legacy user_slots CHECK (group_id BETWEEN 1 AND 6) -> BETWEEN 1 AND 60
+        cur = await conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='user_slots';"
+        )
+        row = await cur.fetchone()
+        if row and row[0] and "BETWEEN 1 AND 6)" in row[0]:
+            await conn.executescript(
+                """
+                PRAGMA foreign_keys = OFF;
+                CREATE TABLE user_slots_migrated (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+                    slot_number INTEGER NOT NULL CHECK (slot_number IN (1, 2)),
+                    alias TEXT NOT NULL DEFAULT 'Моя черга',
+                    region_code TEXT NOT NULL CHECK (region_code IN ('kyiv', 'kyiv-region', 'dnipro', 'odesa')),
+                    group_id INTEGER NOT NULL CHECK (group_id BETWEEN 1 AND 60),
+                    subgroup_id TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(user_id, slot_number)
+                );
+                INSERT INTO user_slots_migrated (id, user_id, slot_number, alias, region_code, group_id, subgroup_id, created_at, updated_at)
+                SELECT id, user_id, slot_number, alias, region_code, group_id, subgroup_id, created_at, updated_at FROM user_slots;
+                DROP TABLE user_slots;
+                ALTER TABLE user_slots_migrated RENAME TO user_slots;
+                CREATE INDEX IF NOT EXISTS idx_user_slots_lookup ON user_slots(region_code, subgroup_id);
+                PRAGMA foreign_keys = ON;
+                """
+            )
         await conn.commit()
     except Exception:
         await conn.rollback()

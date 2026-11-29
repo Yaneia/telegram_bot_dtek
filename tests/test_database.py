@@ -340,7 +340,7 @@ class TestDatabaseTier2(unittest.TestCase):
 
     def test_user_slots_group_id_check_constraint(self) -> None:
         """
-        Tier 2: Verify group_id CHECK (group_id BETWEEN 1 AND 6).
+        Tier 2: Verify group_id CHECK (group_id BETWEEN 1 AND 60).
         """
         self.conn.execute(
             "INSERT INTO users (user_id, chat_id, first_name) VALUES (?, ?, ?);",
@@ -348,7 +348,7 @@ class TestDatabaseTier2(unittest.TestCase):
         )
         self.conn.commit()
 
-        for valid_gid in (1, 6):
+        for valid_gid in (1, 6, 18, 60):
             uid = 2004 + valid_gid
             self.conn.execute(
                 "INSERT OR IGNORE INTO users (user_id, chat_id, first_name) VALUES (?, ?, ?);",
@@ -356,12 +356,12 @@ class TestDatabaseTier2(unittest.TestCase):
             )
             self.conn.execute(
                 "INSERT INTO user_slots (user_id, slot_number, alias, region_code, group_id, subgroup_id) "
-                "VALUES (?, 1, 'Alias', 'kyiv', ?, '1.1');",
-                (uid, valid_gid),
+                "VALUES (?, 1, 'Alias', 'dnipro', ?, ?);",
+                (uid, valid_gid, f"{valid_gid}.1"),
             )
             self.conn.commit()
 
-        for invalid_gid in (0, 7, -1, 10):
+        for invalid_gid in (0, -1, 61, 100):
             with self.assertRaises(sqlite3.IntegrityError, msg=f"Expected IntegrityError for group_id {invalid_gid}"):
                 self.conn.execute(
                     "INSERT INTO user_slots (user_id, slot_number, alias, region_code, group_id, subgroup_id) "

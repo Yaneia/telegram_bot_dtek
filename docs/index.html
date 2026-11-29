@@ -1197,7 +1197,7 @@
       btnSettingsToggle.addEventListener('click', () => {
         document.getElementById('input-slot-a-alias').value = appState.slotA.alias;
         document.getElementById('select-slot-a-region').value = appState.slotA.region;
-        document.getElementById('select-slot-a-group').value = appState.slotA.group;
+        updateGroupOptions('a', appState.slotA.group);
         updateSubgroupOptions('a');
         document.getElementById('select-slot-a-subgroup').value = appState.slotA.subgroup;
 
@@ -1207,7 +1207,7 @@
           slotBInputs.classList.remove('opacity-50', 'pointer-events-none');
           document.getElementById('input-slot-b-alias').value = appState.slotB.alias;
           document.getElementById('select-slot-b-region').value = appState.slotB.region;
-          document.getElementById('select-slot-b-group').value = appState.slotB.group;
+          updateGroupOptions('b', appState.slotB.group);
           updateSubgroupOptions('b');
           document.getElementById('select-slot-b-subgroup').value = appState.slotB.subgroup;
         } else {
@@ -1229,18 +1229,45 @@
         }
       });
 
+      function updateGroupOptions(slot, preferredGroup) {
+        const regVal = document.getElementById(`select-slot-${slot}-region`).value;
+        const grpSel = document.getElementById(`select-slot-${slot}-group`);
+        const maxGroups = regVal === 'dnipro' ? 18 : 6;
+        const target = parseInt(preferredGroup != null ? preferredGroup : grpSel.value, 10) || 1;
+        let opts = '';
+        for (let g = 1; g <= maxGroups; g++) {
+          opts += `<option value="${g}">Група ${g}</option>`;
+        }
+        grpSel.innerHTML = opts;
+        grpSel.value = String(target <= maxGroups ? target : 1);
+      }
+
       function updateSubgroupOptions(slot) {
+        const regVal = document.getElementById(`select-slot-${slot}-region`).value;
         const grpVal = document.getElementById(`select-slot-${slot}-group`).value;
         const subSel = document.getElementById(`select-slot-${slot}-subgroup`);
         const curVal = subSel.value;
-        subSel.innerHTML = `
-          <option value="${grpVal}.1">Підгрупа 1 (${grpVal}.1)</option>
-          <option value="${grpVal}.2">Підгрупа 2 (${grpVal}.2)</option>
-        `;
-        if (curVal === `${grpVal}.2`) subSel.value = `${grpVal}.2`;
-        else subSel.value = `${grpVal}.1`;
+        if (regVal === 'dnipro') {
+          subSel.innerHTML = `<option value="${grpVal}.1">Підгрупа 1 (${grpVal}.1)</option>`;
+          subSel.value = `${grpVal}.1`;
+        } else {
+          subSel.innerHTML = `
+            <option value="${grpVal}.1">Підгрупа 1 (${grpVal}.1)</option>
+            <option value="${grpVal}.2">Підгрупа 2 (${grpVal}.2)</option>
+          `;
+          if (curVal === `${grpVal}.2`) subSel.value = `${grpVal}.2`;
+          else subSel.value = `${grpVal}.1`;
+        }
       }
 
+      document.getElementById('select-slot-a-region').addEventListener('change', () => {
+        updateGroupOptions('a');
+        updateSubgroupOptions('a');
+      });
+      document.getElementById('select-slot-b-region').addEventListener('change', () => {
+        updateGroupOptions('b');
+        updateSubgroupOptions('b');
+      });
       document.getElementById('select-slot-a-group').addEventListener('change', () => updateSubgroupOptions('a'));
       document.getElementById('select-slot-b-group').addEventListener('change', () => updateSubgroupOptions('b'));
 
