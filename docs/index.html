@@ -176,6 +176,15 @@
             </div>
           </div>
 
+          <!-- Top Time Guideline Ticks Axis (Every hour 00..24) -->
+          <div id="ticks-axis-top" class="flex items-center gap-2 pb-0.5 text-[10px] text-slate-400 font-mono">
+            <span class="w-12"></span>
+            <div class="flex-1 flex justify-between px-0.5">
+              <span>00</span><span>01</span><span>02</span><span>03</span><span>04</span><span>05</span><span>06</span><span>07</span><span>08</span><span>09</span><span>10</span><span>11</span>
+              <span>12</span><span>13</span><span>14</span><span>15</span><span>16</span><span>17</span><span>18</span><span>19</span><span>20</span><span>21</span><span>22</span><span>23</span><span>24</span>
+            </div>
+          </div>
+
           <!-- Lane 1: Slot A -->
           <div class="flex items-center gap-2">
             <span id="lane-a-label" class="w-12 text-[11px] font-medium text-slate-400 truncate text-right">Дім</span>
@@ -202,12 +211,12 @@
             </div>
           </div>
 
-          <!-- Time Guideline Ticks Axis (Every 2 hours) -->
-          <div class="flex items-center gap-2 pt-1 text-[10px] text-slate-500 font-mono">
+          <!-- Bottom Time Guideline Ticks Axis (Every hour 00..24, shown when Joint mode is enabled) -->
+          <div id="ticks-axis-bottom" class="flex items-center gap-2 pt-1 text-[10px] text-slate-400 font-mono">
             <span class="w-12"></span>
-            <div class="flex-1 flex justify-between px-1">
-              <span>00</span><span>02</span><span>04</span><span>06</span><span>08</span><span>10</span>
-              <span>12</span><span>14</span><span>16</span><span>18</span><span>20</span><span>22</span><span>24</span>
+            <div class="flex-1 flex justify-between px-0.5">
+              <span>00</span><span>01</span><span>02</span><span>03</span><span>04</span><span>05</span><span>06</span><span>07</span><span>08</span><span>09</span><span>10</span><span>11</span>
+              <span>12</span><span>13</span><span>14</span><span>15</span><span>16</span><span>17</span><span>18</span><span>19</span><span>20</span><span>21</span><span>22</span><span>23</span><span>24</span>
             </div>
           </div>
 
@@ -904,29 +913,38 @@
           const item = appState.timeline[i];
 
         const laneJointRow = document.getElementById('lane-joint-row');
+        const ticksBottom = document.getElementById('ticks-axis-bottom');
         if (laneJointRow) {
           if (appState.showJoint) laneJointRow.classList.remove('hidden');
           else laneJointRow.classList.add('hidden');
         }
+        if (ticksBottom) {
+          if (appState.showJoint) ticksBottom.classList.remove('hidden');
+          else ticksBottom.classList.add('hidden');
+        }
+
+        const dividerClass = (i === 47)
+          ? 'last:border-r-0'
+          : (i % 2 === 1 ? 'border-r-2 border-slate-950' : 'border-r border-slate-900/35');
 
         // Block A
           const blockA = document.createElement('div');
           blockA.style.backgroundColor = STATUS_COLORS[item.status_a] || '#1E293B';
-          blockA.className = 'w-full h-full border-r border-slate-900/40 last:border-r-0';
+          blockA.className = `w-full h-full ${dividerClass}`;
           laneAContainer.appendChild(blockA);
 
           // Block B
           if (appState.hasSlotB) {
             const blockB = document.createElement('div');
             blockB.style.backgroundColor = STATUS_COLORS[item.status_b] || '#1E293B';
-            blockB.className = 'w-full h-full border-r border-slate-900/40 last:border-r-0';
+            blockB.className = `w-full h-full ${dividerClass}`;
             laneBContainer.appendChild(blockB);
           }
 
           // Joint Block
           const blockJoint = document.createElement('div');
           blockJoint.style.backgroundColor = item.color;
-          blockJoint.className = 'w-full h-full border-r border-slate-900/40 last:border-r-0 flex items-center justify-center text-[10px] overflow-hidden';
+          blockJoint.className = `w-full h-full ${dividerClass} flex items-center justify-center text-[10px] overflow-hidden`;
           if (item.joint_status === 'BOTH_ON') {
             blockJoint.innerHTML = '<span class="scale-75 select-none drop-shadow">⚡️</span>';
           }

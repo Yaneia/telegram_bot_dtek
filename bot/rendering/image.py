@@ -277,11 +277,15 @@ def render_timeline_png(timeline_data: Any, show_joint: bool = True, show_now: b
         draw.line([(18, 336), (1140, 336)], fill=(51, 65, 85, 255), width=2)
         draw.text((18, 369), "Спільний", fill=(251, 191, 36, 255), font=font_label)
 
-    # Time ticks above Lane 1 (Y: 155)
-    for hour in range(0, 25, 3):
-        slot_idx = min(47, hour * 2)
-        tx = int(x_start + (slot_idx + (0.5 if hour < 24 else 0)) * slot_w)
-        draw.text((tx - 8, 155), f"{hour:02d}", fill=(100, 116, 139, 255), font=font_label)
+    # Time ticks above Lane 1 (every hour 00..24), and below Lane 3 when show_joint=True
+    for hour in range(0, 25):
+        tx = int(x_start + (hour * 2) * slot_w)
+        label_x = tx - 8
+        draw.text((label_x, 152), f"{hour:02d}", fill=(148, 163, 184, 255), font=font_label)
+        draw.line([(tx, 173), (tx, 178)], fill=(100, 116, 139, 255), width=2)
+        if show_joint:
+            draw.line([(tx, 404), (tx, 409)], fill=(100, 116, 139, 255), width=2)
+            draw.text((label_x, 412), f"{hour:02d}", fill=(148, 163, 184, 255), font=font_label)
 
     # Draw 48 slots across Lane 1, Lane 2, and optional Lane 3
     for i in range(48):
@@ -311,12 +315,15 @@ def render_timeline_png(timeline_data: Any, show_joint: bool = True, show_now: b
         if show_joint:
             draw.rectangle([(x0, 352), (x1, 402)], fill=c3)
 
-        # Draw 1px interval boundary dividers
+        # Draw stronger 3px dividers on full-hour boundaries vs thin 1px on half-hour boundaries
         if i > 0:
-            draw.line([(x0, 180), (x0, 240)], fill=canvas_bg, width=1)
-            draw.line([(x0, 260), (x0, 320)], fill=canvas_bg, width=1)
+            is_hour_boundary = (i % 2 == 0)
+            div_w = 3 if is_hour_boundary else 1
+            div_color = canvas_bg if is_hour_boundary else (30, 41, 59, 160)
+            draw.line([(x0, 180), (x0, 240)], fill=div_color, width=div_w)
+            draw.line([(x0, 260), (x0, 320)], fill=div_color, width=div_w)
             if show_joint:
-                draw.line([(x0, 352), (x0, 402)], fill=canvas_bg, width=1)
+                draw.line([(x0, 352), (x0, 402)], fill=div_color, width=div_w)
 
     # 3. Dynamic "Now" Needle (only for today's schedule)
     if show_now:
@@ -329,7 +336,7 @@ def render_timeline_png(timeline_data: Any, show_joint: bool = True, show_now: b
         now_x = int(x_start + (cur_idx + 0.5) * slot_w)
 
         # Needle 3px red line (#EF4444)
-        needle_bottom = 420 if show_joint else 340
+        needle_bottom = 408 if show_joint else 340
         draw.line([(now_x, 160), (now_x, needle_bottom)], fill=(239, 68, 68, 255), width=3)
         # Needle indicator flag
         draw.polygon([(now_x - 5, 150), (now_x + 5, 150), (now_x, 159)], fill=(239, 68, 68, 255))
