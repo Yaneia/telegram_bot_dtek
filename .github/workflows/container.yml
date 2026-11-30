@@ -31,7 +31,7 @@ jobs:
       - name: Setup GitVersion
         uses: gittools/actions/gitversion/setup@v5
         with:
-          versionSpec: "6.x"
+          versionSpec: "7.x"
 
       - name: Determine SemVer
         id: gitversion
