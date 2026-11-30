@@ -69,11 +69,13 @@ except ImportError:
             self,
             keyboard: List[List[KeyboardButton]],
             resize_keyboard: bool = True,
-            is_persistent: bool = True,
+            one_time_keyboard: bool = False,
+            is_persistent: bool = False,
             **kwargs: Any,
         ) -> None:
             self.keyboard = keyboard
             self.resize_keyboard = resize_keyboard
+            self.one_time_keyboard = one_time_keyboard
             self.is_persistent = is_persistent
 
         def __repr__(self) -> str:
@@ -122,7 +124,8 @@ def build_reply_menu_keyboard(
     return ReplyKeyboardMarkup(
         keyboard=[row1, row2, row3],
         resize_keyboard=True,
-        is_persistent=True,
+        one_time_keyboard=True,
+        is_persistent=False,
     )
 
 
