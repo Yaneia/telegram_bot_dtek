@@ -1,7 +1,7 @@
 {
   "regionId": "kyiv",
   "regionAffiliation": "м. Київ",
-  "lastUpdated": "2026-11-30T03:02:09.663Z",
+  "lastUpdated": "2026-11-30T03:17:15.152Z",
   "fact": {
     "data": {
       "1795989600": {
@@ -13993,7 +13993,7 @@
   "lastUpdateStatus": {
     "status": "parsed",
     "ok": true,
-    "at": "2026-11-30T03:02:09.663Z",
+    "at": "2026-11-30T03:17:15.152Z",
     "attempt": 1
   }
 }
