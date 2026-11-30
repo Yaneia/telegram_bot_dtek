@@ -338,6 +338,15 @@ async def cmd_status(
     avail2 = getattr(sched2, "available_dates", None) or [] if sched2 else []
     has_tomorrow = (tomorrow_str in avail1) or (tomorrow_str in avail2)
 
+    if target_date == tomorrow_str and not has_tomorrow:
+        if hasattr(message, "answer"):
+            await message.answer(
+                f"⏳ <b>Графік на завтра ({tomorrow_str}) ще не опубліковано ДТЕК.</b>\n\n"
+                "Щойно він з'явиться у розкладі, ви зможете переглянути його тут або в Mini App.",
+                parse_mode="HTML",
+            )
+        return
+
     # Evaluate comparison
     comparison = ComparisonEngine.compare(
         slot1=sched1,
@@ -347,6 +356,22 @@ async def cmd_status(
         now=now,
         date=target_date,
     )
+
+    comp_tmw = None
+    if target_date is None and has_tomorrow:
+        try:
+            sched1_tmw = await scraper.get_schedule(region=slot1.region_code, group=slot1.subgroup_id, target_date=tomorrow_str)
+            sched2_tmw = await scraper.get_schedule(region=slot2.region_code, group=slot2.subgroup_id, target_date=tomorrow_str) if slot2 else None
+            comp_tmw = ComparisonEngine.compare(
+                slot1=sched1_tmw,
+                slot2=sched2_tmw,
+                alias_a=slot1.alias,
+                alias_b=slot2.alias if slot2 else None,
+                now=now,
+                date=tomorrow_str,
+            )
+        except Exception as exc:
+            logger.warning("Failed to prepare tomorrow schedule: %s", exc)
 
     # Encode TMA URL fragment
     settings = get_settings()
@@ -392,14 +417,33 @@ async def cmd_status(
                     photo=input_file,
                     caption=caption,
                     parse_mode="HTML",
-                    reply_markup=keyboard,
+                    reply_markup=None if comp_tmw is not None else keyboard,
                 )
+                if comp_tmw is not None:
+                    tmw_png = ImageRenderer.render_timeline_png(comp_tmw, show_joint=show_joint, show_now=False)
+                    tmw_caption = (
+                        f"📅 <b>Графік відключень на завтра ({comp_tmw.comparison_date})</b>\n"
+                        f"📍 {slot1.alias} ({slot1.subgroup_id})"
+                        + (f" | {slot2.alias} ({slot2.subgroup_id})" if slot2 else "")
+                        + f"\n💡 <i>{comp_tmw.summary.smart_recommendation}</i>"
+                    )
+                    tmw_file = BufferedInputFile(tmw_png, filename="timeline_tomorrow.png")
+                    await message.answer_photo(
+                        photo=tmw_file,
+                        caption=tmw_caption,
+                        parse_mode="HTML",
+                        reply_markup=keyboard,
+                    )
                 return
         except Exception as exc:
             logger.warning("Image rendering failed, falling back to text: %s", exc)
 
     # Text mode rendering (fallback or user choice)
-    text_table = TextRenderer.render_timeline_text(comparison, show_joint=show_joint)
+    text_table = TextRenderer.render_timeline_text(
+        comparison,
+        show_joint=show_joint,
+        tomorrow_data=comp_tmw,
+    )
     msg_body = f"<code>{text_table}</code>"
     if hasattr(message, "answer"):
         await message.answer(

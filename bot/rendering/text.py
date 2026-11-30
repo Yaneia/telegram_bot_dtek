@@ -118,7 +118,87 @@ def format_duration_uk(minutes: int) -> str:
     return " ".join(parts)
 
 
-def render_timeline_text(timeline_data: Any, show_joint: bool = True, **kwargs: Any) -> str:
+def _render_timeline_rows(
+    raw_timeline: List[Any],
+    single_mode: bool,
+    joint_timeline_mode: bool,
+    alias_a: str,
+    alias_b: str,
+    col_w_a: int = 3,
+    col_w_b: int = 3,
+) -> List[str]:
+    """Aggregate 48 slots into contiguous HH:MM-HH:MM rows."""
+    rows: List[str] = []
+    i = 0
+    total_slots = len(raw_timeline)
+    while i < total_slots:
+        item_i = raw_timeline[i]
+        joint_state = _extract_str(_extract_field(item_i, "joint_status", "BOTH_MAYBE"))
+        sa = _extract_str(_extract_field(item_i, "status_a", "MAYBE"))
+        sb = _extract_str(_extract_field(item_i, "status_b", "MAYBE")) if not single_mode else None
+
+        raw_start = _extract_field(item_i, "start_time")
+        chunk_start = str(raw_start)[:5] if raw_start else f"{i//2:02d}:{(i%2)*30:02d}"
+
+        j = i
+        while j < total_slots:
+            item_j = raw_timeline[j]
+            curr_joint = _extract_str(_extract_field(item_j, "joint_status", "BOTH_MAYBE"))
+            curr_sa = _extract_str(_extract_field(item_j, "status_a", "MAYBE"))
+            curr_sb = _extract_str(_extract_field(item_j, "status_b", "MAYBE")) if not single_mode else None
+
+            if joint_timeline_mode:
+                if curr_joint != joint_state:
+                    break
+            elif curr_joint != joint_state or curr_sa != sa or curr_sb != sb:
+                break
+            j += 1
+
+        last_item = raw_timeline[j - 1]
+        raw_end = _extract_field(last_item, "end_time")
+        if j >= total_slots:
+            chunk_end = "24:00"
+        elif raw_end:
+            chunk_end = str(raw_end)[:5]
+        else:
+            chunk_end = f"{j//2:02d}:{(j%2)*30:02d}"
+
+        time_range = f"{chunk_start}-{chunk_end}"
+        if single_mode:
+            badge = _get_joint_badge(joint_state, alias_a, alias_b, single_mode)
+            rows.append(f"{time_range:11s} │ {badge}")
+        elif joint_timeline_mode:
+            joint_labels: Dict[str, str] = {
+                "BOTH_ON": "🟢 Всюди",
+                "GROUP1_ONLY": f"🔵 {alias_a[:11]}",
+                "GROUP2_ONLY": f"🟣 {alias_b[:11]}",
+                "BOTH_OFF": "⬛ Світла нема",
+                "GROUP1_ON_GROUP2_MAYBE": "🟢 Є / Мож",
+                "GROUP1_MAYBE_GROUP2_ON": "🟣 Мож / Є",
+                "GROUP1_OFF_GROUP2_MAYBE": "⬛ Ні / Мож",
+                "GROUP1_MAYBE_GROUP2_OFF": "⬛ Мож / Ні",
+                "BOTH_MAYBE": "🟨 Можливо",
+                "EMERGENCY": "🚨 Аварія",
+            }
+            badge = joint_labels.get(
+                joint_state,
+                _get_joint_badge(joint_state, alias_a, alias_b, False, alias_limit=11),
+            )
+            rows.append(f"{time_range:11s} │ {badge}")
+        else:
+            ea = _pad_emoji_cell(EMOJI_SLOT_MAP.get(sa, "⬜"), col_w_a)
+            eb = _pad_emoji_cell(EMOJI_SLOT_MAP.get(sb, "⬜") if sb else "⬜", col_w_b)
+            rows.append(f"{time_range:11s} │ {ea} │ {eb}".rstrip())
+        i = j
+    return rows
+
+
+def render_timeline_text(
+    timeline_data: Any,
+    show_joint: bool = True,
+    tomorrow_data: Any = None,
+    **kwargs: Any,
+) -> str:
     """
     Render mobile monospace Unicode table strictly <= 28 characters wide.
     Supports both dual-slot schedule comparison and single-slot fallback.
@@ -160,13 +240,20 @@ def render_timeline_text(timeline_data: Any, show_joint: bool = True, **kwargs: 
 
     # 2. Table Column Headers (<= 28 chars)
     joint_timeline_mode = (not single_mode) and bool(show_joint)
+    col_w_a = 3
+    col_w_b = 3
+    table_header_lines: List[str] = []
     if single_mode:
-        lines.append("ЧАС         │ СТАН")
-        lines.append("────────────┼─────────────")
+        table_header_lines = [
+            "ЧАС         │ СТАН",
+            "────────────┼─────────────",
+        ]
     elif joint_timeline_mode:
         lines.append("📊 Підсумковий графік:")
-        lines.append("ЧАС         │ СВІТЛО")
-        lines.append("────────────┼───────────────")
+        table_header_lines = [
+            "ЧАС         │ СВІТЛО",
+            "────────────┼───────────────",
+        ]
     else:
         name_a = alias_a or "СЛ1"
         name_b = alias_b or "СЛ2"
@@ -179,69 +266,43 @@ def render_timeline_text(timeline_data: Any, show_joint: bool = True, **kwargs: 
         col_w_b = max(3, len(hdr_b))
         hdr_a = hdr_a.center(col_w_a)
         hdr_b = hdr_b.center(col_w_b)
-        lines.append(f"ЧАС         │ {hdr_a} │ {hdr_b}")
-        lines.append(f"{'─' * 12}┼{'─' * (col_w_a + 2)}┼{'─' * (col_w_b + 1)}")
+        table_header_lines = [
+            f"ЧАС         │ {hdr_a} │ {hdr_b}",
+            f"{'─' * 12}┼{'─' * (col_w_a + 2)}┼{'─' * (col_w_b + 1)}",
+        ]
+    lines.extend(table_header_lines)
 
     # 3. Contiguous Time Window Aggregation (30-min precision HH:MM-HH:MM)
-    i = 0
-    total_slots = len(raw_timeline)
-    while i < total_slots:
-        item_i = raw_timeline[i]
-        joint_state = _extract_str(_extract_field(item_i, "joint_status", "BOTH_MAYBE"))
-        sa = _extract_str(_extract_field(item_i, "status_a", "MAYBE"))
-        sb = _extract_str(_extract_field(item_i, "status_b", "MAYBE")) if not single_mode else None
+    lines.extend(
+        _render_timeline_rows(
+            raw_timeline=raw_timeline,
+            single_mode=single_mode,
+            joint_timeline_mode=joint_timeline_mode,
+            alias_a=alias_a,
+            alias_b=alias_b,
+            col_w_a=col_w_a,
+            col_w_b=col_w_b,
+        )
+    )
 
-        raw_start = _extract_field(item_i, "start_time")
-        chunk_start = str(raw_start)[:5] if raw_start else f"{i//2:02d}:{(i%2)*30:02d}"
-
-        j = i
-        while j < total_slots:
-            item_j = raw_timeline[j]
-            curr_joint = _extract_str(_extract_field(item_j, "joint_status", "BOTH_MAYBE"))
-            curr_sa = _extract_str(_extract_field(item_j, "status_a", "MAYBE"))
-            curr_sb = _extract_str(_extract_field(item_j, "status_b", "MAYBE")) if not single_mode else None
-
-            # Group identical consecutive interval statuses
-            if joint_timeline_mode:
-                if curr_joint != joint_state:
-                    break
-            elif curr_joint != joint_state or curr_sa != sa or curr_sb != sb:
-                break
-            j += 1
-
-        last_item = raw_timeline[j - 1]
-        raw_end = _extract_field(last_item, "end_time")
-        if j >= total_slots:
-            chunk_end = "24:00"
-        elif raw_end:
-            chunk_end = str(raw_end)[:5]
-        else:
-            chunk_end = f"{j//2:02d}:{(j%2)*30:02d}"
-
-        time_range = f"{chunk_start}-{chunk_end}"
-        if single_mode:
-            badge = _get_joint_badge(joint_state, alias_a, alias_b, single_mode)
-            lines.append(f"{time_range:11s} │ {badge}")
-        elif joint_timeline_mode:
-            joint_labels: Dict[str, str] = {
-                "BOTH_ON": "🟢 Всюди",
-                "GROUP1_ONLY": f"🔵 {alias_a[:11]}",
-                "GROUP2_ONLY": f"🟣 {alias_b[:11]}",
-                "BOTH_OFF": "⬛ Світла нема",
-                "GROUP1_ON_GROUP2_MAYBE": "🟢 Є / Мож",
-                "GROUP1_MAYBE_GROUP2_ON": "🟣 Мож / Є",
-                "GROUP1_OFF_GROUP2_MAYBE": "⬛ Ні / Мож",
-                "GROUP1_MAYBE_GROUP2_OFF": "⬛ Мож / Ні",
-                "BOTH_MAYBE": "🟨 Можливо",
-                "EMERGENCY": "🚨 Аварія",
-            }
-            badge = joint_labels.get(joint_state, _get_joint_badge(joint_state, alias_a, alias_b, False, alias_limit=11))
-            lines.append(f"{time_range:11s} │ {badge}")
-        else:
-            ea = _pad_emoji_cell(EMOJI_SLOT_MAP.get(sa, "⬜"), col_w_a)
-            eb = _pad_emoji_cell(EMOJI_SLOT_MAP.get(sb, "⬜") if sb else "⬜", col_w_b)
-            lines.append(f"{time_range:11s} │ {ea} │ {eb}".rstrip())
-        i = j
+    if tomorrow_data is not None:
+        tmw_timeline = _extract_field(tomorrow_data, "timeline", []) or []
+        if tmw_timeline:
+            tmw_date = _extract_str(_extract_field(tomorrow_data, "comparison_date", ""))
+            lines.append("")
+            lines.append(f"📅 Завтра ({tmw_date}):" if tmw_date else "📅 Завтра:")
+            lines.extend(table_header_lines)
+            lines.extend(
+                _render_timeline_rows(
+                    raw_timeline=tmw_timeline,
+                    single_mode=single_mode,
+                    joint_timeline_mode=joint_timeline_mode,
+                    alias_a=alias_a,
+                    alias_b=alias_b,
+                    col_w_a=col_w_a,
+                    col_w_b=col_w_b,
+                )
+            )
 
     # 4. Summary Statistics Section
     lines.append("")

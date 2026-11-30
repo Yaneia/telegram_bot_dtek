@@ -224,6 +224,51 @@
       </div>
     </section>
 
+    <!-- Tomorrow Interactive Ribbon Section (shown automatically when tomorrow's schedule is published) -->
+    <section id="tomorrow-section" class="rounded-xl bg-slate-900 border border-slate-800 p-3 shadow-md flex flex-col gap-2 hidden">
+      <div class="flex items-center justify-between text-xs text-slate-400 px-1">
+        <span class="font-semibold uppercase tracking-wider text-amber-300">📅 Графік на завтра</span>
+        <span id="tomorrow-date-label" class="text-[11px] font-mono text-slate-400"></span>
+      </div>
+
+      <div class="relative overflow-x-auto custom-scroll pb-2 pt-2">
+        <div class="relative min-w-[768px] sm:min-w-full flex flex-col gap-1.5 select-none py-1">
+          <div id="tmw-ticks-axis-top" class="flex items-center gap-2 pb-0.5 text-[10px] text-slate-400 font-mono">
+            <span class="w-12"></span>
+            <div class="flex-1 flex justify-between px-0.5">
+              <span>00</span><span>01</span><span>02</span><span>03</span><span>04</span><span>05</span><span>06</span><span>07</span><span>08</span><span>09</span><span>10</span><span>11</span>
+              <span>12</span><span>13</span><span>14</span><span>15</span><span>16</span><span>17</span><span>18</span><span>19</span><span>20</span><span>21</span><span>22</span><span>23</span><span>24</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <span id="tmw-lane-a-label" class="w-12 text-[11px] font-medium text-slate-400 truncate text-right">Дім</span>
+            <div id="tmw-lane-a-blocks" class="flex-1 grid grid-cols-48 h-6 rounded-md overflow-hidden bg-slate-950 border border-slate-800"></div>
+          </div>
+
+          <div id="tmw-lane-b-row" class="flex items-center gap-2">
+            <span id="tmw-lane-b-label" class="w-12 text-[11px] font-medium text-slate-400 truncate text-right">Офіс</span>
+            <div id="tmw-lane-b-blocks" class="flex-1 grid grid-cols-48 h-6 rounded-md overflow-hidden bg-slate-950 border border-slate-800"></div>
+          </div>
+
+          <div id="tmw-lane-joint-row" class="flex items-center gap-2 mt-2 pt-2.5 border-t border-slate-700/80">
+            <span class="w-12 text-[11px] font-bold text-amber-400 truncate text-right flex items-center justify-end gap-0.5">
+              <span>⚡️</span><span>Спільне</span>
+            </span>
+            <div id="tmw-lane-joint-blocks" class="flex-1 grid grid-cols-48 h-7 rounded-md overflow-hidden bg-slate-950 border border-slate-800"></div>
+          </div>
+
+          <div id="tmw-ticks-axis-bottom" class="flex items-center gap-2 pt-1 text-[10px] text-slate-400 font-mono">
+            <span class="w-12"></span>
+            <div class="flex-1 flex justify-between px-0.5">
+              <span>00</span><span>01</span><span>02</span><span>03</span><span>04</span><span>05</span><span>06</span><span>07</span><span>08</span><span>09</span><span>10</span><span>11</span>
+              <span>12</span><span>13</span><span>14</span><span>15</span><span>16</span><span>17</span><span>18</span><span>19</span><span>20</span><span>21</span><span>22</span><span>23</span><span>24</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Daily Summary Metrics Cards -->
     <section class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
       <div class="p-3 rounded-xl bg-slate-900 border border-slate-800 flex flex-col gap-1">
@@ -1546,7 +1591,69 @@
         if (btnDayToday) btnDayToday.addEventListener('click', () => loadDaySchedule('today'));
         if (btnDayTomorrow) btnDayTomorrow.addEventListener('click', () => loadDaySchedule('tomorrow'));
 
-        // Background check for tomorrow's schedule availability
+        // Background check & automatic rendering for tomorrow's schedule
+        function renderTomorrowSection(tomorrowStr, schedA, schedB) {
+          const section = document.getElementById('tomorrow-section');
+          if (!section) return;
+          document.getElementById('tomorrow-date-label').textContent = tomorrowStr;
+          document.getElementById('tmw-lane-a-label').textContent = appState.slotA.alias;
+          document.getElementById('tmw-lane-b-label').textContent = appState.slotB.alias;
+
+          const laneBRow = document.getElementById('tmw-lane-b-row');
+          if (laneBRow) {
+            if (appState.hasSlotB) laneBRow.classList.remove('hidden');
+            else laneBRow.classList.add('hidden');
+          }
+          const laneJointRow = document.getElementById('tmw-lane-joint-row');
+          const ticksBottom = document.getElementById('tmw-ticks-axis-bottom');
+          if (laneJointRow) {
+            if (appState.showJoint) laneJointRow.classList.remove('hidden');
+            else laneJointRow.classList.add('hidden');
+          }
+          if (ticksBottom) {
+            if (appState.showJoint) ticksBottom.classList.remove('hidden');
+            else ticksBottom.classList.add('hidden');
+          }
+
+          const laneA = document.getElementById('tmw-lane-a-blocks');
+          const laneB = document.getElementById('tmw-lane-b-blocks');
+          const laneJ = document.getElementById('tmw-lane-joint-blocks');
+          laneA.innerHTML = '';
+          laneB.innerHTML = '';
+          laneJ.innerHTML = '';
+
+          for (let i = 0; i < 48; i++) {
+            const sa = schedA[i] || 'MAYBE';
+            const sb = appState.hasSlotB ? (schedB[i] || 'MAYBE') : sa;
+            const dividerClass = (i === 47)
+              ? 'last:border-r-0'
+              : (i % 2 === 1 ? 'border-r-2 border-slate-950' : 'border-r border-slate-900/35');
+
+            const bA = document.createElement('div');
+            bA.style.backgroundColor = STATUS_COLORS[sa] || '#1E293B';
+            bA.className = `w-full h-full ${dividerClass}`;
+            laneA.appendChild(bA);
+
+            if (appState.hasSlotB) {
+              const bB = document.createElement('div');
+              bB.style.backgroundColor = STATUS_COLORS[sb] || '#1E293B';
+              bB.className = `w-full h-full ${dividerClass}`;
+              laneB.appendChild(bB);
+            }
+
+            const evalRes = evaluateInterval(sa, sb);
+            const bJ = document.createElement('div');
+            bJ.style.backgroundColor = evalRes.color;
+            bJ.className = `w-full h-full ${dividerClass} flex items-center justify-center text-[10px] overflow-hidden`;
+            if (evalRes.joint_status === 'BOTH_ON') {
+              bJ.innerHTML = '<span class="scale-75 select-none drop-shadow">⚡️</span>';
+            }
+            laneJ.appendChild(bJ);
+          }
+
+          section.classList.remove('hidden');
+        }
+
         (async () => {
           try {
             appState.todayDate = getKyivDateStr(0);
@@ -1555,6 +1662,13 @@
             if (probe.availableDates && probe.availableDates.includes(tomorrowStr)) {
               appState.tomorrowDate = tomorrowStr;
               updateDaySwitcherUI();
+              const tmwA = await fetchMirrorSchedule(appState.slotA.region, appState.slotA.subgroup, tomorrowStr);
+              let tmwBSched = tmwA.sched;
+              if (appState.hasSlotB) {
+                const tmwB = await fetchMirrorSchedule(appState.slotB.region, appState.slotB.subgroup, tomorrowStr);
+                tmwBSched = tmwB.sched;
+              }
+              renderTomorrowSection(tomorrowStr, tmwA.sched, tmwBSched);
             }
           } catch (e) {}
         })();
