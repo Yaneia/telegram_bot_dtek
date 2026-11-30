@@ -158,10 +158,15 @@ def render_timeline_text(timeline_data: Any, show_joint: bool = True, **kwargs: 
 
     lines.append("")
 
-    # 2. Table Column Headers (<= 28 chars, single-line HH:MM-HH:MM without СТАН column)
+    # 2. Table Column Headers (<= 28 chars)
+    joint_timeline_mode = (not single_mode) and bool(show_joint)
     if single_mode:
         lines.append("ЧАС         │ СТАН")
         lines.append("────────────┼─────────────")
+    elif joint_timeline_mode:
+        lines.append("📊 Підсумковий графік:")
+        lines.append("ЧАС         │ СВІТЛО")
+        lines.append("────────────┼───────────────")
     else:
         name_a = alias_a or "СЛ1"
         name_b = alias_b or "СЛ2"
@@ -197,7 +202,10 @@ def render_timeline_text(timeline_data: Any, show_joint: bool = True, **kwargs: 
             curr_sb = _extract_str(_extract_field(item_j, "status_b", "MAYBE")) if not single_mode else None
 
             # Group identical consecutive interval statuses
-            if curr_joint != joint_state or curr_sa != sa or curr_sb != sb:
+            if joint_timeline_mode:
+                if curr_joint != joint_state:
+                    break
+            elif curr_joint != joint_state or curr_sa != sa or curr_sb != sb:
                 break
             j += 1
 
@@ -213,6 +221,21 @@ def render_timeline_text(timeline_data: Any, show_joint: bool = True, **kwargs: 
         time_range = f"{chunk_start}-{chunk_end}"
         if single_mode:
             badge = _get_joint_badge(joint_state, alias_a, alias_b, single_mode)
+            lines.append(f"{time_range:11s} │ {badge}")
+        elif joint_timeline_mode:
+            joint_labels: Dict[str, str] = {
+                "BOTH_ON": "🟢 Всюди",
+                "GROUP1_ONLY": f"🔵 {alias_a[:11]}",
+                "GROUP2_ONLY": f"🟣 {alias_b[:11]}",
+                "BOTH_OFF": "⬛ Світла нема",
+                "GROUP1_ON_GROUP2_MAYBE": "🟢 Є / Мож",
+                "GROUP1_MAYBE_GROUP2_ON": "🟣 Мож / Є",
+                "GROUP1_OFF_GROUP2_MAYBE": "⬛ Ні / Мож",
+                "GROUP1_MAYBE_GROUP2_OFF": "⬛ Мож / Ні",
+                "BOTH_MAYBE": "🟨 Можливо",
+                "EMERGENCY": "🚨 Аварія",
+            }
+            badge = joint_labels.get(joint_state, _get_joint_badge(joint_state, alias_a, alias_b, False, alias_limit=11))
             lines.append(f"{time_range:11s} │ {badge}")
         else:
             ea = _pad_emoji_cell(EMOJI_SLOT_MAP.get(sa, "⬜"), col_w_a)
