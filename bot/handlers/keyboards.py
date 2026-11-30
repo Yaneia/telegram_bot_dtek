@@ -82,7 +82,6 @@ except ImportError:
 
 # Reply keyboard button labels
 BTN_STATUS = "⚡ Графік"
-BTN_TOMORROW = "📅 На завтра"
 BTN_SLOTS = "📍 Мої черги"
 BTN_SETTINGS = "⚙️ Налаштування"
 BTN_TMA = "📱 Mini App"
@@ -110,7 +109,6 @@ def build_reply_menu_keyboard(
 
     row1 = [
         KeyboardButton(text=BTN_STATUS),
-        KeyboardButton(text=BTN_TOMORROW),
     ]
     row2 = [
         KeyboardButton(text=BTN_SLOTS),
@@ -144,15 +142,6 @@ def build_status_keyboard(
         keyboard.append([
             _tma_button("📱 Відкрити інтерактивний графік (TMA)", tma_url, is_group=True)
         ])
-    if has_tomorrow and tomorrow_str:
-        if target_date == tomorrow_str:
-            keyboard.append([
-                InlineKeyboardButton(text="📅 Графік на сьогодні", callback_data="status_date:today"),
-            ])
-        else:
-            keyboard.append([
-                InlineKeyboardButton(text="📅 Графік на завтра", callback_data=f"status_date:{tomorrow_str}"),
-            ])
     refresh_cb = f"status_date:{target_date}" if target_date else "refresh_schedule"
     keyboard.append([
         InlineKeyboardButton(text="🔄 Оновити", callback_data=refresh_cb),
@@ -420,7 +409,6 @@ __all__ = [
     "ReplyKeyboardMarkup",
     "WebAppInfo",
     "BTN_STATUS",
-    "BTN_TOMORROW",
     "BTN_SLOTS",
     "BTN_SETTINGS",
     "BTN_TMA",

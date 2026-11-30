@@ -21,7 +21,6 @@ from bot.handlers.keyboards import (
     BTN_SETTINGS,
     BTN_SLOTS,
     BTN_STATUS,
-    BTN_TOMORROW,
     build_help_keyboard,
     build_main_menu_keyboard,
     build_onboarding_keyboard,
@@ -580,17 +579,6 @@ if _AIOGRAM_AVAILABLE:
         **kwargs: Any,
     ) -> None:
         await cmd_status(message, db=db, scraper=scraper, bot=bot, **kwargs)
-
-    @router.message(F.text == BTN_TOMORROW)
-    async def reply_btn_tomorrow(
-        message: Any,
-        db: Optional[DatabaseRepository] = None,
-        scraper: Optional[ScraperCascade] = None,
-        bot: Optional[Any] = None,
-        **kwargs: Any,
-    ) -> None:
-        tomorrow_str = (datetime.now(KYIV_TZ) + timedelta(days=1)).strftime("%Y-%m-%d")
-        await cmd_status(message, db=db, scraper=scraper, bot=bot, target_date=tomorrow_str, **kwargs)
 
     @router.message(F.text == BTN_SLOTS)
     async def reply_btn_slots(

@@ -11,11 +11,10 @@ import logging
 from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from bot.handlers.commands import _get_db, resolve_chat_scope
-from bot.handlers.keyboards import BTN_HELP, BTN_SETTINGS, BTN_SLOTS, BTN_STATUS, BTN_TOMORROW
+from bot.handlers.keyboards import BTN_HELP, BTN_SETTINGS, BTN_SLOTS, BTN_STATUS
 
 _REPLY_BUTTON_ACTIONS = {
     BTN_STATUS: "/status",
-    BTN_TOMORROW: "/tomorrow",
     BTN_SLOTS: "/slots",
     BTN_SETTINGS: "/settings",
     BTN_HELP: "/help",
