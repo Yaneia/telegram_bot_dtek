@@ -95,6 +95,15 @@ async function scrapeRegion(context, region) {
         throw new Error(`No DisconSchedule found in HTML (${html.length} bytes)`);
       }
 
+      const existing = await readExisting(outPath);
+      const factChanged = JSON.stringify(existing?.fact || {}) !== JSON.stringify(fact || {});
+      const presetChanged = JSON.stringify(existing?.preset || {}) !== JSON.stringify(preset || {});
+
+      if (existing && !factChanged && !presetChanged) {
+        console.log(`[${region.id}] Schedule unchanged, skipping write.`);
+        return;
+      }
+
       const payload = {
         regionId: region.id,
         regionAffiliation: region.name,
