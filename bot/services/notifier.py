@@ -748,6 +748,11 @@ class NotifierService:
                         )
                     continue
 
+                cached_date = (
+                    cached_record.schedule_date
+                    if hasattr(cached_record, "schedule_date")
+                    else cached_record.get("schedule_date", "")
+                )
                 cached_hash = (
                     cached_record.payload_hash
                     if hasattr(cached_record, "payload_hash")
@@ -758,6 +763,20 @@ class NotifierService:
                     if hasattr(cached_record, "payload_json")
                     else cached_record.get("payload_json", "{}")
                 )
+
+                # New calendar day: roll cache forward silently instead of diffing yesterday vs today
+                if cached_date != schedule_date:
+                    if hasattr(self.db, "cache") and hasattr(self.db.cache, "set_cache"):
+                        await self.db.cache.set_cache(
+                            region_code=region,
+                            schedule_date=schedule_date,
+                            payload_json=new_payload,
+                            payload_hash=new_hash,
+                            is_emergency=is_emergency,
+                            emergency_message=emergency_message,
+                            data_source=data_source,
+                        )
+                    continue
 
                 # Hashes identical: no schedule revision
                 if new_hash == cached_hash:
