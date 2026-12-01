@@ -193,6 +193,38 @@ def _render_timeline_rows(
     return rows
 
 
+def _render_summary_lines(
+    title: str,
+    summary: Any,
+    single_mode: bool,
+    show_joint: bool,
+    alias_a: str,
+    alias_b: str,
+) -> List[str]:
+    """Render daily summary metrics block."""
+    out: List[str] = ["", title]
+    both_on_h = _extract_field(summary, "both_on_hours", 0.0)
+    g1_only_h = _extract_field(summary, "group1_only_hours", 0.0)
+    g2_only_h = _extract_field(summary, "group2_only_hours", 0.0)
+    both_off_h = _extract_field(summary, "both_off_hours", 0.0)
+    uncertain_h = _extract_field(summary, "uncertain_hours", 0.0)
+
+    if single_mode:
+        out.append(f"• 🟢 Світло є: {g1_only_h} год")
+        out.append(f"• ⬛ Відключення: {both_off_h} год")
+        if _safe_float(uncertain_h) > 0:
+            out.append(f"• 🟨 Сіра: {uncertain_h} год")
+    else:
+        if show_joint:
+            out.append(f"• 🟢 Всюди: {both_on_h} год")
+            out.append(f"• 🔵 {alias_a[:11]}: {g1_only_h} год")
+            out.append(f"• 🟣 {alias_b[:11]}: {g2_only_h} год")
+        out.append(f"• ⬛ Відключення: {both_off_h} год")
+        if _safe_float(uncertain_h) > 0:
+            out.append(f"• 🟨 Сіра: {uncertain_h} год")
+    return out
+
+
 def render_timeline_text(
     timeline_data: Any,
     show_joint: bool = True,
@@ -285,9 +317,13 @@ def render_timeline_text(
         )
     )
 
+    has_tomorrow = False
+    tmw_summary = None
     if tomorrow_data is not None:
         tmw_timeline = _extract_field(tomorrow_data, "timeline", []) or []
         if tmw_timeline:
+            has_tomorrow = True
+            tmw_summary = _extract_field(tomorrow_data, "summary", {}) or {}
             tmw_date = _extract_str(_extract_field(tomorrow_data, "comparison_date", ""))
             lines.append("")
             lines.append(f"📅 Завтра ({tmw_date}):" if tmw_date else "📅 Завтра:")
@@ -305,28 +341,10 @@ def render_timeline_text(
             )
 
     # 4. Summary Statistics Section
-    lines.append("")
-    lines.append("📊 Підсумок доби:")
-
-    both_on_h = _extract_field(summary, "both_on_hours", 0.0)
-    g1_only_h = _extract_field(summary, "group1_only_hours", 0.0)
-    g2_only_h = _extract_field(summary, "group2_only_hours", 0.0)
-    both_off_h = _extract_field(summary, "both_off_hours", 0.0)
-    uncertain_h = _extract_field(summary, "uncertain_hours", 0.0)
-
-    if single_mode:
-        lines.append(f"• 🟢 Світло є: {g1_only_h} год")
-        lines.append(f"• ⬛ Відключення: {both_off_h} год")
-        if _safe_float(uncertain_h) > 0:
-            lines.append(f"• 🟨 Сіра: {uncertain_h} год")
-    else:
-        if show_joint:
-            lines.append(f"• 🟢 Всюди: {both_on_h} год")
-            lines.append(f"• 🔵 {alias_a[:11]}: {g1_only_h} год")
-            lines.append(f"• 🟣 {alias_b[:11]}: {g2_only_h} год")
-        lines.append(f"• ⬛ Відключення: {both_off_h} год")
-        if _safe_float(uncertain_h) > 0:
-            lines.append(f"• 🟨 Сіра: {uncertain_h} год")
+    today_title = "📊 Підсумок (сьогодні):" if has_tomorrow else "📊 Підсумок доби:"
+    lines.extend(_render_summary_lines(today_title, summary, single_mode, show_joint, alias_a, alias_b))
+    if has_tomorrow and tmw_summary is not None:
+        lines.extend(_render_summary_lines("📊 Підсумок (завтра):", tmw_summary, single_mode, show_joint, alias_a, alias_b))
 
     # 5. Now Indicator and Countdown
     lines.append("")
