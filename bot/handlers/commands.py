@@ -408,7 +408,7 @@ async def cmd_status(
                 f"⚡ <b>Графік відключень на {comparison.comparison_date}</b>\n"
                 f"📍 {slot1.alias} ({slot1.subgroup_id})"
                 + (f" | {slot2.alias} ({slot2.subgroup_id})" if slot2 else "")
-                + f"\n💡 <i>{comparison.summary.smart_recommendation}</i>"
+                + (f"\n💡 <i>{comparison.summary.smart_recommendation}</i>" if is_today else "")
             )
             if hasattr(message, "answer_photo"):
                 input_file = BufferedInputFile(png_bytes, filename="timeline.png")
@@ -424,7 +424,6 @@ async def cmd_status(
                         f"📅 <b>Графік відключень на завтра ({comp_tmw.comparison_date})</b>\n"
                         f"📍 {slot1.alias} ({slot1.subgroup_id})"
                         + (f" | {slot2.alias} ({slot2.subgroup_id})" if slot2 else "")
-                        + f"\n💡 <i>{comp_tmw.summary.smart_recommendation}</i>"
                     )
                     tmw_file = BufferedInputFile(tmw_png, filename="timeline_tomorrow.png")
                     await message.answer_photo(
