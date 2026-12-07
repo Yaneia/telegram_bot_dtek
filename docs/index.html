@@ -491,7 +491,7 @@
       // 2. STATE REPOSITORY
       // =========================================================================
       const appState = {
-        botUsername: 'dtek_bot',
+        botUsername: 'dtek_tracker_bot',
         comparisonDate: new Date().toISOString().slice(0, 10),
         isEmergency: false,
         stale: false,
@@ -1405,7 +1405,7 @@
           }
 
           if (!sentViaData) {
-            const botUser = appState.botUsername || 'dtek_bot';
+            const botUser = appState.botUsername || 'dtek_tracker_bot';
             const deepLink = `https://t.me/${botUser}?start=${syncCode}`;
             if (tg && typeof tg.openTelegramLink === 'function') {
               tg.openTelegramLink(deepLink);
@@ -1426,6 +1426,14 @@
       // 12. BOOTSTRAP CASCADE
       // =========================================================================
       async function bootstrap() {
+        const searchParams = new URLSearchParams(window.location.search || '');
+        const queryBot = (searchParams.get('bot') || searchParams.get('bot_username') || '')
+          .trim()
+          .replace(/^@+/, '');
+        if (queryBot) {
+          appState.botUsername = queryBot;
+        }
+
         const hash = window.location.hash || '';
         let payloadParsed = false;
 
@@ -1437,7 +1445,7 @@
             const jsonStr = await decompressZlibBytes(bytes);
             const payload = JSON.parse(jsonStr);
 
-            appState.botUsername = payload.u || payload.bot_username || payload.bot || 'dtek_bot';
+            appState.botUsername = payload.u || payload.bot_username || payload.bot || queryBot || 'dtek_tracker_bot';
             appState.comparisonDate = payload.d || payload.date || payload.comparison_date || appState.comparisonDate;
             appState.isEmergency = Boolean(payload.e || payload.is_emergency);
             appState.stale = Boolean(payload.s || payload.stale);
@@ -1509,7 +1517,7 @@
         // Tier 2: Standalone Fallback via CloudStorage & Mirror
         if (!payloadParsed) {
           const saved = await loadSavedSlots();
-          if (saved && saved.bot_username) {
+          if (saved && saved.bot_username && !queryBot) {
             appState.botUsername = saved.bot_username;
           }
           if (saved && saved.show_joint !== undefined) {

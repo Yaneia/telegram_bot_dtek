@@ -8,13 +8,18 @@ Supports Aiogram 3.15+ with graceful standard library fallback stubs.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, List, Optional
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
+logger = logging.getLogger(__name__)
 
 try:
     from aiogram.types import (  # type: ignore[import-untyped]
         InlineKeyboardButton,
         InlineKeyboardMarkup,
         KeyboardButton,
+        MenuButtonWebApp,
         ReplyKeyboardMarkup,
         WebAppInfo,
     )
@@ -28,6 +33,15 @@ except ImportError:
 
         def __repr__(self) -> str:
             return f"WebAppInfo(url={self.url!r})"
+
+    class MenuButtonWebApp:  # type: ignore[no-redef]
+        def __init__(self, text: str, web_app: WebAppInfo) -> None:
+            self.type = "web_app"
+            self.text = text
+            self.web_app = web_app
+
+        def __repr__(self) -> str:
+            return f"MenuButtonWebApp(text={self.text!r}, web_app={self.web_app!r})"
 
     class InlineKeyboardButton:  # type: ignore[no-redef]
         def __init__(
@@ -393,6 +407,49 @@ def build_help_keyboard(tma_url: Optional[str] = None, is_group: bool = False) -
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def build_botfather_webapp_url(
+    base_url: str,
+    bot_username: Optional[str] = None,
+) -> str:
+    """Append ?bot=<username> to a static WebApp URL so BotFather launches know the target bot."""
+    if not base_url or not bot_username:
+        return base_url
+    clean_username = bot_username.strip().lstrip("@")
+    if not clean_username:
+        return base_url
+
+    parsed = urlparse(base_url)
+    query_params = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k != "bot"]
+    query_params.append(("bot", clean_username))
+    return urlunparse(parsed._replace(query=urlencode(query_params)))
+
+
+def build_menu_button(tma_url: str, text: str = "📱 Графік") -> MenuButtonWebApp:
+    """Build a Telegram chat MenuButtonWebApp pointing to the Mini App URL."""
+    return MenuButtonWebApp(text=text, web_app=WebAppInfo(url=tma_url))
+
+
+async def sync_chat_menu_button(
+    bot: Any,
+    tma_url: str,
+    chat_id: Optional[int] = None,
+    text: str = "📱 Графік",
+) -> bool:
+    """Safely configure the Telegram WebApp Menu Button globally or for a private chat."""
+    if not bot or not tma_url or not hasattr(bot, "set_chat_menu_button"):
+        return False
+    try:
+        menu_button = build_menu_button(tma_url=tma_url, text=text)
+        kwargs: dict[str, Any] = {"menu_button": menu_button}
+        if chat_id is not None:
+            kwargs["chat_id"] = chat_id
+        await bot.set_chat_menu_button(**kwargs)
+        return True
+    except Exception as exc:
+        logger.warning("Failed to set chat menu button (chat_id=%s): %s", chat_id, exc)
+        return False
+
+
 # Aliases for compatibility
 get_status_keyboard = build_status_keyboard
 get_timeline_keyboard = build_status_keyboard
@@ -411,6 +468,7 @@ __all__ = [
     "KeyboardButton",
     "ReplyKeyboardMarkup",
     "WebAppInfo",
+    "MenuButtonWebApp",
     "BTN_STATUS",
     "BTN_SLOTS",
     "BTN_SETTINGS",
@@ -426,6 +484,9 @@ __all__ = [
     "build_subgroup_keyboard",
     "build_settings_keyboard",
     "build_help_keyboard",
+    "build_botfather_webapp_url",
+    "build_menu_button",
+    "sync_chat_menu_button",
     "get_status_keyboard",
     "get_timeline_keyboard",
     "get_main_menu_keyboard",

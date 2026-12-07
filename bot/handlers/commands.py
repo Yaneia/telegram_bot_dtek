@@ -28,6 +28,7 @@ from bot.handlers.keyboards import (
     build_settings_keyboard,
     build_slots_keyboard,
     build_status_keyboard,
+    sync_chat_menu_button,
 )
 from bot.rendering.image import ImageRenderer
 from bot.rendering.text import TextRenderer
@@ -388,6 +389,9 @@ async def cmd_status(
 
     tma_fragment = TMAPayload.encode(comparison, bot_username=bot_username, show_joint=show_joint)
     tma_url = f"{settings.WEBAPP_URL}{tma_fragment}"
+
+    if not is_group and bot is not None:
+        await sync_chat_menu_button(bot, tma_url, chat_id=chat_id)
 
     # Determine render mode (image vs text)
     current_mode = USER_RENDER_MODES.get(user_id, settings.DEFAULT_RENDER_MODE)

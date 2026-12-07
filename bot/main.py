@@ -23,6 +23,7 @@ from bot.database.connection import DatabaseConnectionManager
 from bot.database.repository import DatabaseRepository
 from bot.database.schema import init_db
 from bot.handlers import setup_routers
+from bot.handlers.keyboards import build_botfather_webapp_url, sync_chat_menu_button
 from bot.services.github_trigger import GitHubWorkflowTrigger
 from bot.services.notifier import NotifierService
 from bot.services.scraper import ScraperCascade
@@ -178,6 +179,17 @@ class BotApplication:
 
         assert self.dp is not None
         assert self.bot is not None
+
+        if _AIOGRAM_AVAILABLE and self.settings.BOT_TOKEN and self.settings.WEBAPP_URL:
+            bot_username = self.settings.BOT_USERNAME
+            try:
+                me = await self.bot.get_me()
+                if getattr(me, "username", None):
+                    bot_username = me.username
+            except Exception:
+                pass
+            menu_url = build_botfather_webapp_url(self.settings.WEBAPP_URL, bot_username)
+            await sync_chat_menu_button(self.bot, menu_url)
 
         try:
             if _AIOGRAM_AVAILABLE:
