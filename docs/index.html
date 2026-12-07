@@ -162,17 +162,20 @@
       <div id="ribbon-scroll-container" class="relative overflow-x-auto custom-scroll pb-2 pt-4 cursor-ew-resize">
         <div id="ribbon-viewport" class="relative min-w-[768px] sm:min-w-full flex flex-col gap-1.5 select-none py-2">
           
-          <!-- Scrubber Indicator (vertical guideline bar) -->
-          <div id="scrubber-cursor" class="absolute top-0 bottom-0 w-0.5 bg-white/90 z-20 pointer-events-none transition-[left] duration-75 hidden" style="left: 0px;">
-            <div class="absolute -top-3.5 -translate-x-1/2 px-1.5 py-0.5 rounded bg-white text-slate-900 text-[10px] font-bold font-mono shadow">
-              <span id="scrubber-cursor-time">14:00</span>
+          <!-- Overlay aligned to the 48-slot track (excludes w-12 label + gap-2 = 3.5rem = left-14) -->
+          <div class="absolute top-0 bottom-0 left-14 right-0 pointer-events-none z-20">
+            <!-- Scrubber Indicator (vertical guideline bar) -->
+            <div id="scrubber-cursor" class="absolute top-0 bottom-0 w-0.5 bg-white/90 pointer-events-none transition-[left] duration-75 hidden" style="left: 0px;">
+              <div class="absolute -top-3.5 -translate-x-1/2 px-1.5 py-0.5 rounded bg-white text-slate-900 text-[10px] font-bold font-mono shadow">
+                <span id="scrubber-cursor-time">14:00</span>
+              </div>
             </div>
-          </div>
 
-          <!-- Dynamic "Now" Needle -->
-          <div id="now-needle" class="absolute top-0 bottom-0 w-[2px] bg-red-500 z-20 pointer-events-none shadow-[0_0_8px_rgba(239,68,68,0.8)]" style="left: 50%;">
-            <div class="absolute -top-3.5 -translate-x-1/2 px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-bold tracking-wider shadow">
-              ЗАРАЗ
+            <!-- Dynamic "Now" Needle -->
+            <div id="now-needle" class="absolute top-0 bottom-0 w-[2px] bg-red-500 pointer-events-none shadow-[0_0_8px_rgba(239,68,68,0.8)]" style="left: 50%;">
+              <div class="absolute -top-3.5 -translate-x-1/2 px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-bold tracking-wider shadow">
+                ЗАРАЗ
+              </div>
             </div>
           </div>
 
@@ -1142,7 +1145,8 @@
       const scrubberTimeText = document.getElementById('scrubber-cursor-time');
 
       function handleScrub(clientX) {
-        const rect = ribbonViewport.getBoundingClientRect();
+        const trackEl = document.getElementById('lane-a-blocks') || ribbonViewport;
+        const rect = trackEl.getBoundingClientRect();
         const touchX = clientX - rect.left;
         const slotWidth = rect.width / 48.0;
         const slotIndex = Math.min(47, Math.max(0, Math.floor(touchX / slotWidth)));
@@ -1194,7 +1198,8 @@
           const needle = document.getElementById('now-needle');
           if (needle && scrollContainer) {
             const containerWidth = scrollContainer.clientWidth;
-            const needleLeft = needle.offsetLeft;
+            const parentOffset = needle.offsetParent ? needle.offsetParent.offsetLeft : 0;
+            const needleLeft = parentOffset + needle.offsetLeft;
             scrollContainer.scrollTo({
               left: Math.max(0, needleLeft - containerWidth / 2),
               behavior: 'smooth'
