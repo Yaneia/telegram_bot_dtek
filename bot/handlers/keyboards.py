@@ -130,10 +130,9 @@ def build_reply_menu_keyboard(
         KeyboardButton(text=BTN_SLOTS),
         KeyboardButton(text=BTN_SETTINGS),
     ]
-    row3: List[KeyboardButton] = []
-    if tma_url:
-        row3.append(KeyboardButton(text=BTN_TMA, web_app=WebAppInfo(url=tma_url)))
-    row3.append(KeyboardButton(text=BTN_HELP))
+    row3: List[KeyboardButton] = [
+        KeyboardButton(text=BTN_HELP),
+    ]
 
     return ReplyKeyboardMarkup(
         keyboard=[row1, row2, row3],
@@ -424,7 +423,7 @@ def build_botfather_webapp_url(
     return urlunparse(parsed._replace(query=urlencode(query_params)))
 
 
-def build_menu_button(tma_url: str, text: str = "📱 Графік") -> MenuButtonWebApp:
+def build_menu_button(tma_url: str, text: str = "Open") -> MenuButtonWebApp:
     """Build a Telegram chat MenuButtonWebApp pointing to the Mini App URL."""
     return MenuButtonWebApp(text=text, web_app=WebAppInfo(url=tma_url))
 
@@ -433,7 +432,7 @@ async def sync_chat_menu_button(
     bot: Any,
     tma_url: str,
     chat_id: Optional[int] = None,
-    text: str = "📱 Графік",
+    text: str = "Open",
 ) -> bool:
     """Safely configure the Telegram WebApp Menu Button globally or for a private chat."""
     if not bot or not tma_url or not hasattr(bot, "set_chat_menu_button"):
