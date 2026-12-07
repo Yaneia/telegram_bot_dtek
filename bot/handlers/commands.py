@@ -306,7 +306,7 @@ async def cmd_status(
     if scraper is None:
         scraper = _get_scraper()
 
-    resolved_id, _, _, is_group, _, _ = resolve_chat_scope(message)
+    resolved_id, chat_id, _, is_group, _, _ = resolve_chat_scope(message)
     if user_id is None:
         user_id = resolved_id
 
@@ -390,7 +390,7 @@ async def cmd_status(
     tma_fragment = TMAPayload.encode(comparison, bot_username=bot_username, show_joint=show_joint)
     tma_url = f"{settings.WEBAPP_URL}{tma_fragment}"
 
-    if not is_group and bot is not None:
+    if not is_group and bot is not None and chat_id:
         await sync_chat_menu_button(bot, tma_url, chat_id=chat_id)
 
     # Determine render mode (image vs text)
