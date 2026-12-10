@@ -111,6 +111,7 @@ def _render_fallback_png(timeline_data: Any, **kwargs: Any) -> bytes:
 
     slot_b = _extract_timeline_field(timeline_data, "slot_b")
     single_mode = slot_b is None
+    show_joint = bool(kwargs.get("show_joint", True)) and not single_mode
     summary = _extract_timeline_field(timeline_data, "summary") or {}
     raw_timeline = _extract_timeline_field(timeline_data, "timeline") or []
 
@@ -134,8 +135,10 @@ def _render_fallback_png(timeline_data: Any, **kwargs: Any) -> bytes:
         c3 = COLOR_MAP_RGB.get(joint, (234, 179, 8, 255))
 
         fill_rect(x0, 180, x1, 240, c1)
-        fill_rect(x0, 260, x1, 320, c2)
-        fill_rect(x0, 340, x1, 390, c3)
+        if not single_mode:
+            fill_rect(x0, 260, x1, 320, c2)
+        if show_joint:
+            fill_rect(x0, 340, x1, 390, c3)
 
     # Now needle (#EF4444)
     raw_idx = _extract_timeline_field(summary, "current_slot_index", 0)
@@ -145,7 +148,8 @@ def _render_fallback_png(timeline_data: Any, **kwargs: Any) -> bytes:
         cur_idx = 0
     cur_idx = min(47, max(0, cur_idx))
     now_x = int(x_start + (cur_idx + 0.5) * slot_w)
-    fill_rect(now_x - 1, 160, now_x + 2, 410, (239, 68, 68, 255))
+    needle_bottom = 410 if show_joint else (340 if not single_mode else 260)
+    fill_rect(now_x - 1, 160, now_x + 2, needle_bottom, (239, 68, 68, 255))
 
     # Metric pills zone (Y: 480..600)
     pills_config = [
@@ -206,6 +210,7 @@ def render_timeline_png(timeline_data: Any, show_joint: bool = True, show_now: b
     slot_a = _extract_timeline_field(timeline_data, "slot_a") or {}
     slot_b = _extract_timeline_field(timeline_data, "slot_b")
     single_mode = slot_b is None
+    show_joint = bool(show_joint) and not single_mode
 
     alias_a = str(_extract_timeline_field(slot_a, "alias", "Дім") or "Дім")
     alias_b = str(_extract_timeline_field(slot_b, "alias", "Офіс") or "Офіс") if not single_mode else ""
@@ -269,8 +274,6 @@ def render_timeline_png(timeline_data: Any, show_joint: bool = True, show_now: b
             draw.text((18, 291), alias_b[:11], fill=(203, 213, 225, 255), font=font_sub)
         else:
             draw.text((18, 282), alias_b[:11], fill=(203, 213, 225, 255), font=font_label)
-    else:
-        draw.text((18, 282), "—", fill=(100, 116, 139, 255), font=font_label)
 
     if show_joint:
         # Visual separator between main slot lanes and optional joint lane
@@ -308,8 +311,9 @@ def render_timeline_png(timeline_data: Any, show_joint: bool = True, show_now: b
         # Lane 1 (Y: 180..240, midpoint 210)
         draw.rectangle([(x0, 180), (x1, 240)], fill=c1)
 
-        # Lane 2 (Y: 260..320, midpoint 290)
-        draw.rectangle([(x0, 260), (x1, 320)], fill=c2)
+        # Lane 2 (Y: 260..320, midpoint 290) - only when two queues are configured
+        if not single_mode:
+            draw.rectangle([(x0, 260), (x1, 320)], fill=c2)
 
         # Lane 3 Joint Opportunity (Y: 352..402, visually separated below divider)
         if show_joint:
@@ -321,7 +325,8 @@ def render_timeline_png(timeline_data: Any, show_joint: bool = True, show_now: b
             div_w = 3 if is_hour_boundary else 1
             div_color = canvas_bg if is_hour_boundary else (30, 41, 59, 160)
             draw.line([(x0, 180), (x0, 240)], fill=div_color, width=div_w)
-            draw.line([(x0, 260), (x0, 320)], fill=div_color, width=div_w)
+            if not single_mode:
+                draw.line([(x0, 260), (x0, 320)], fill=div_color, width=div_w)
             if show_joint:
                 draw.line([(x0, 352), (x0, 402)], fill=div_color, width=div_w)
 
@@ -336,7 +341,7 @@ def render_timeline_png(timeline_data: Any, show_joint: bool = True, show_now: b
         now_x = int(x_start + (cur_idx + 0.5) * slot_w)
 
         # Needle 3px red line (#EF4444)
-        needle_bottom = 408 if show_joint else 340
+        needle_bottom = 408 if show_joint else (340 if not single_mode else 260)
         draw.line([(now_x, 160), (now_x, needle_bottom)], fill=(239, 68, 68, 255), width=3)
         # Needle indicator flag
         draw.polygon([(now_x - 5, 150), (now_x + 5, 150), (now_x, 159)], fill=(239, 68, 68, 255))

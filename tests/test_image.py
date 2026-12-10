@@ -473,19 +473,59 @@ def test_image_summary_metric_pills_zone() -> None:
         pytest.skip("PIL required for summary metric zone verification")
 
 
+def _decode_png_rgba_row(data: bytes, y: int) -> bytes:
+    """Decode a single RGBA scanline from an uncompressed/filter-0 PNG for pixel checks."""
+    import zlib
+    offset = 8
+    idat = bytearray()
+    while offset + 8 <= len(data):
+        length = struct.unpack(">I", data[offset:offset + 4])[0]
+        ctype = data[offset + 4:offset + 8]
+        if ctype == b"IDAT":
+            idat.extend(data[offset + 8:offset + 8 + length])
+        offset += 8 + length + 4
+    raw = zlib.decompress(bytes(idat))
+    row_stride = 1 + 1200 * 4
+    start = y * row_stride + 1
+    return raw[start:start + 1200 * 4]
+
+
 def test_image_single_slot_fallback() -> None:
     """
     Tier 2 [Image-11]: Single-slot fallback rendering:
-    When slot_b is None, image rendering must succeed cleanly and produce
-    a valid 1200x640 RGBA PNG card without crashing or throwing KeyError.
+    When slot_b is None, image rendering must succeed cleanly, produce a valid
+    1200x640 RGBA PNG card, and NOT render Lane 2 or Lane 3 (even if show_joint=True).
     """
     render_func = get_render_image_func()
-    timeline = build_timeline_response_payload(single_slot=True)
-    png_bytes = render_func(timeline)
+    timeline = build_timeline_response_payload(
+        status_a_pattern="ON",
+        single_slot=True,
+        current_slot_index=0,
+    )
+    png_bytes = render_func(timeline, show_joint=True)
 
     width, height, _, _ = parse_png_ihdr(png_bytes)
     assert width == 1200
     assert height == 640
+
+    # Verify Lane 1 (Y=210) has ON green pixels, while Lane 2 (Y=290) and Lane 3 (Y=365) are empty background
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
+        lane1_pixels = [img.getpixel((x, 210)) for x in range(150, 1050, 20)]
+        lane2_pixels = [img.getpixel((x, 290)) for x in range(150, 1050, 20)]
+        lane3_pixels = [img.getpixel((x, 365)) for x in range(150, 1050, 20)]
+    except ImportError:
+        row1 = _decode_png_rgba_row(png_bytes, 210)
+        row2 = _decode_png_rgba_row(png_bytes, 290)
+        row3 = _decode_png_rgba_row(png_bytes, 365)
+        lane1_pixels = [tuple(row1[x * 4:x * 4 + 3]) for x in range(150, 1050, 20)]
+        lane2_pixels = [tuple(row2[x * 4:x * 4 + 3]) for x in range(150, 1050, 20)]
+        lane3_pixels = [tuple(row3[x * 4:x * 4 + 3]) for x in range(150, 1050, 20)]
+
+    assert any(p == (34, 197, 94) for p in lane1_pixels), "Lane 1 must render ON green in single-slot mode"
+    assert all(p == (15, 23, 42) for p in lane2_pixels), "Lane 2 must NOT be rendered in single-slot mode"
+    assert all(p == (15, 23, 42) for p in lane3_pixels), "Lane 3 (joint) must NOT be rendered in single-slot mode"
 
 
 def test_image_extreme_case_100_percent_on() -> None:

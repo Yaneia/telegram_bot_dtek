@@ -347,7 +347,7 @@ def build_subgroup_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=[row1, row2])
 
 
-def build_settings_keyboard(settings: Any) -> InlineKeyboardMarkup:
+def build_settings_keyboard(settings: Any, has_two_slots: bool = False) -> InlineKeyboardMarkup:
     """Build settings menu with notification toggles and silent hours."""
     n30 = bool(getattr(settings, "notify_30m", True))
     n15 = bool(getattr(settings, "notify_15m", True))
@@ -362,10 +362,12 @@ def build_settings_keyboard(settings: Any) -> InlineKeyboardMarkup:
     status_diff = "🔔 Увімк" if n_diff else "🔕 Вимк"
     status_joint = "✅ Увімк" if show_joint else "❌ Вимк"
 
-    keyboard = [
-        [
+    keyboard = []
+    if has_two_slots:
+        keyboard.append([
             InlineKeyboardButton(text=f"📊 Спільний графік: {status_joint}", callback_data="toggle_joint_timeline"),
-        ],
+        ])
+    keyboard.extend([
         [
             InlineKeyboardButton(text=f"Попередження за 30 хв: {status_30}", callback_data="toggle_notif:30m"),
         ],
@@ -385,7 +387,7 @@ def build_settings_keyboard(settings: Any) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="⚡ До графіка", callback_data="refresh_schedule"),
             InlineKeyboardButton(text="🔙 Головне меню", callback_data="menu_main"),
         ],
-    ]
+    ])
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
 
 

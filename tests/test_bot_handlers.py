@@ -343,9 +343,22 @@ class TestAdversarialBotHandlers(unittest.IsolatedAsyncioTestCase):
         user_id = 401
         await self.db_repo.users.upsert_user(user_id, user_id, "SettingsUser")
 
+        # With 0 or 1 slot: joint timeline toggle must NOT be shown
+        await self.db_repo.slots.upsert_slot(user_id, 1, "kyiv", 1, "1.1", "Дім")
         msg_settings = MockTelegramMessage(user=MockTelegramUser(id=user_id))
         await cmd_settings(msg_settings, db=self.db_repo)
         self.assertIn("Налаштування сповіщень", msg_settings.replies[0][0])
+        kb_single = msg_settings.replies[0][2]
+        callbacks_single = [btn.callback_data for row in kb_single.inline_keyboard for btn in row]
+        self.assertNotIn("toggle_joint_timeline", callbacks_single)
+
+        # With 2 slots: joint timeline toggle MUST be shown
+        await self.db_repo.slots.upsert_slot(user_id, 2, "kyiv", 2, "2.1", "Офіс")
+        msg_settings_dual = MockTelegramMessage(user=MockTelegramUser(id=user_id))
+        await cmd_settings(msg_settings_dual, db=self.db_repo)
+        kb_dual = msg_settings_dual.replies[0][2]
+        callbacks_dual = [btn.callback_data for row in kb_dual.inline_keyboard for btn in row]
+        self.assertIn("toggle_joint_timeline", callbacks_dual)
 
         msg_help = MockTelegramMessage(user=MockTelegramUser(id=user_id))
         await cmd_help(msg_help)

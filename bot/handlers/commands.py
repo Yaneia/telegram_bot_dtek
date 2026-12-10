@@ -385,7 +385,7 @@ async def cmd_status(
             pass
 
     user_settings = await db.settings.get_settings(user_id)
-    show_joint = bool(getattr(user_settings, "show_joint_timeline", False))
+    show_joint = bool(getattr(user_settings, "show_joint_timeline", False)) and (slot2 is not None)
 
     tma_fragment = TMAPayload.encode(comparison, bot_username=bot_username, show_joint=show_joint)
     tma_url = f"{settings.WEBAPP_URL}{tma_fragment}"
@@ -511,6 +511,8 @@ async def cmd_settings(
     user_id, _, _, _, _, _ = resolve_chat_scope(message)
 
     settings_record = await db.settings.get_settings(user_id)
+    slots = await db.slots.get_slots_for_user(user_id)
+    has_two_slots = len(slots) > 1
 
     text = (
         "⚙️ <b>Налаштування сповіщень</b>\n\n"
@@ -523,7 +525,7 @@ async def cmd_settings(
         await message.answer(
             text,
             parse_mode="HTML",
-            reply_markup=build_settings_keyboard(settings_record),
+            reply_markup=build_settings_keyboard(settings_record, has_two_slots=has_two_slots),
         )
 
 

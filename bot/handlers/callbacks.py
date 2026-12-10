@@ -398,7 +398,7 @@ async def cb_slot_keep_alias(
         region_code = region_code.value
     subgroup_id = getattr(slot, "subgroup_id", "") if slot else ""
 
-    if slot_num == 2:
+    if slot_num == 2 and len(slots) > 1:
         from bot.handlers.keyboards import InlineKeyboardButton, InlineKeyboardMarkup
         joint_kb = InlineKeyboardMarkup(
             inline_keyboard=[
@@ -482,7 +482,7 @@ async def msg_slot_rename(
     )
 
     slots = await db.slots.get_slots_for_user(user_id)
-    if slot_num == 2:
+    if slot_num == 2 and len(slots) > 1:
         from bot.handlers.keyboards import InlineKeyboardButton, InlineKeyboardMarkup
         joint_kb = InlineKeyboardMarkup(
             inline_keyboard=[
@@ -555,13 +555,30 @@ async def cb_toggle_joint_timeline(
     user_id = await _ensure_user(db, query)
 
     current = await db.settings.get_settings(user_id)
+    slots = await db.slots.get_slots_for_user(user_id)
+    has_two_slots = len(slots) > 1
+
+    if not has_two_slots:
+        msg = getattr(query, "message", None)
+        if msg and hasattr(msg, "edit_reply_markup"):
+            try:
+                await msg.edit_reply_markup(reply_markup=build_settings_keyboard(current, has_two_slots=False))
+            except Exception:
+                pass
+        if hasattr(query, "answer"):
+            try:
+                await query.answer("Спільний графік доступний лише для двох черг")
+            except Exception:
+                pass
+        return
+
     new_val = not bool(getattr(current, "show_joint_timeline", False))
     updated = await db.settings.update_settings(user_id, show_joint_timeline=new_val)
 
     msg = getattr(query, "message", None)
     if msg and hasattr(msg, "edit_reply_markup"):
         try:
-            await msg.edit_reply_markup(reply_markup=build_settings_keyboard(updated))
+            await msg.edit_reply_markup(reply_markup=build_settings_keyboard(updated, has_two_slots=True))
         except Exception:
             pass
 
@@ -642,9 +659,11 @@ async def cb_toggle_notif(
         updated = settings_record
         notice = "Налаштування оновлено"
 
+    slots = await db.slots.get_slots_for_user(user_id)
+    has_two_slots = len(slots) > 1
     msg = getattr(query, "message", None)
     if msg and hasattr(msg, "edit_reply_markup"):
-        await msg.edit_reply_markup(reply_markup=build_settings_keyboard(updated))
+        await msg.edit_reply_markup(reply_markup=build_settings_keyboard(updated, has_two_slots=has_two_slots))
 
     if hasattr(query, "answer"):
         try:
@@ -681,9 +700,11 @@ async def cb_toggle_silent_hours(
         user_id, silent_hours_start=new_start, silent_hours_end=new_end
     )
 
+    slots = await db.slots.get_slots_for_user(user_id)
+    has_two_slots = len(slots) > 1
     msg = getattr(query, "message", None)
     if msg and hasattr(msg, "edit_reply_markup"):
-        await msg.edit_reply_markup(reply_markup=build_settings_keyboard(updated))
+        await msg.edit_reply_markup(reply_markup=build_settings_keyboard(updated, has_two_slots=has_two_slots))
 
     if hasattr(query, "answer"):
         try:
@@ -773,6 +794,8 @@ async def cb_menu_settings(
 
     user_id, _, _, _, _, _ = resolve_chat_scope(query)
     settings_record = await db.settings.get_settings(user_id)
+    slots = await db.slots.get_slots_for_user(user_id)
+    has_two_slots = len(slots) > 1
 
     text = (
         "⚙️ <b>Налаштування сповіщень</b>\n\n"
@@ -782,7 +805,7 @@ async def cb_menu_settings(
     await _edit_or_answer(
         msg,
         text,
-        reply_markup=build_settings_keyboard(settings_record),
+        reply_markup=build_settings_keyboard(settings_record, has_two_slots=has_two_slots),
         parse_mode="HTML",
     )
 
