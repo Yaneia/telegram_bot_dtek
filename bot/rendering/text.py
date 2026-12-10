@@ -58,11 +58,11 @@ def _get_joint_badge(
     b_short = (alias_b[:alias_limit] if alias_b else "СЛ2")
 
     if single_mode:
-        if joint_str == "ON":
+        if joint_str in ("ON", "BOTH_ON"):
             return "🟩Світло є"
-        elif joint_str == "OFF":
+        elif joint_str in ("OFF", "BOTH_OFF"):
             return "⬛Відключення"
-        elif joint_str == "MAYBE":
+        elif joint_str in ("MAYBE", "BOTH_MAYBE"):
             return "🟨Можливе"
         elif joint_str == "EMERGENCY":
             return "🚨Аварія"
@@ -165,7 +165,7 @@ def _render_timeline_rows(
 
         time_range = f"{chunk_start}-{chunk_end}"
         if single_mode:
-            badge = _get_joint_badge(joint_state, alias_a, alias_b, single_mode)
+            badge = _get_joint_badge(sa, alias_a, alias_b, single_mode)
             rows.append(f"{time_range:11s} │ {badge}")
         elif joint_timeline_mode:
             joint_labels: Dict[str, str] = {
@@ -210,7 +210,8 @@ def _render_summary_lines(
     uncertain_h = _extract_field(summary, "uncertain_hours", 0.0)
 
     if single_mode:
-        out.append(f"• 🟢 Світло є: {g1_only_h} год")
+        on_hours = both_on_h if _safe_float(both_on_h) > 0 else g1_only_h
+        out.append(f"• 🟢 Світло є: {on_hours} год")
         out.append(f"• ⬛ Відключення: {both_off_h} год")
         if _safe_float(uncertain_h) > 0:
             out.append(f"• 🟨 Сіра: {uncertain_h} год")

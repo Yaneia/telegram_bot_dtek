@@ -480,6 +480,31 @@ def test_text_emergency_mode_layout() -> None:
     assert_all_lines_within_max_width(rendered_text, max_width=28)
 
 
+def test_text_single_slot_comparison_engine_output() -> None:
+    """
+    Verify single-slot text rendering using real ComparisonEngine output:
+    must display 🟩Світло є / ⬛Відключення (never ⚪BOTH_O) and non-zero ON hours.
+    """
+    from bot.services.comparison import ComparisonEngine
+
+    render_func = get_render_text_func()
+    # 12 slots ON (6.0h), 36 slots OFF (18.0h)
+    slots_a = ["ON"] * 2 + ["OFF"] * 13 + ["ON"] * 5 + ["OFF"] * 13 + ["ON"] * 5 + ["OFF"] * 10
+    comparison = ComparisonEngine.compare(
+        slot1={"slots": slots_a, "region": "kyiv", "subgroup_id": "14.1", "comparison_date": "2026-12-10"},
+        slot2=None,
+        alias_a="ДТ",
+    )
+    rendered_text = render_func(comparison, show_joint=False)
+
+    assert "BOTH_O" not in rendered_text, f"Unexpected raw BOTH_O badge in single-slot text:\n{rendered_text}"
+    assert "🟩Світло є" in rendered_text
+    assert "⬛Відключення" in rendered_text
+    assert "Світло є: 6.0 год" in rendered_text
+    assert "Відключення: 18.0 год" in rendered_text
+    assert_all_lines_within_max_width(rendered_text, max_width=28)
+
+
 def load_tests(loader: Any, standard_tests: Any, pattern: Any) -> Any:
     """Standard unittest load_tests protocol to support python -m unittest discovery."""
     import unittest
