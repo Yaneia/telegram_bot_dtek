@@ -137,8 +137,8 @@ def build_reply_menu_keyboard(
     return ReplyKeyboardMarkup(
         keyboard=[row1, row2, row3],
         resize_keyboard=True,
-        one_time_keyboard=True,
-        is_persistent=False,
+        one_time_keyboard=False,
+        is_persistent=True,
     )
 
 
