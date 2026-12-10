@@ -619,7 +619,8 @@ class ScraperCascade:
             try:
                 logger.info("Attempting Tier 1 (Direct TLS scrape) for %s", reg_str)
                 resp = await self._fetch_tier1_direct(reg_str)
-                await self._save_to_cache(reg_str, resp)
+                if target_date is None:
+                    await self._save_to_cache(reg_str, resp)
             except Exception as e:
                 logger.warning("Tier 1 failed for %s: %s", reg_str, e)
         else:
@@ -633,7 +634,7 @@ class ScraperCascade:
                     resp = await self._fetch_tier2_mirror(reg_str, target_date=target_date)
                 else:
                     resp = await self._fetch_tier2_mirror(reg_str)
-                await self._save_to_cache(reg_str, resp)
+                    await self._save_to_cache(reg_str, resp)
             except Exception as e:
                 logger.warning("Tier 2 failed for %s: %s", reg_str, e)
 
@@ -642,7 +643,8 @@ class ScraperCascade:
             try:
                 logger.info("Attempting Tier 3 (YASNO retail API) for %s", reg_str)
                 resp = await self._fetch_tier3_yasno(reg_str)
-                await self._save_to_cache(reg_str, resp)
+                if target_date is None:
+                    await self._save_to_cache(reg_str, resp)
             except Exception as e:
                 logger.warning("Tier 3 failed for %s: %s", reg_str, e)
 

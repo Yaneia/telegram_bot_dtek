@@ -234,6 +234,29 @@ def format_schedule_diff_message(
     return f"📢 Графік ДТЕК змінено! У вашій черзі {subgroup_id} {summary}."
 
 
+def format_new_schedule_message(
+    subgroup_id: str,
+    schedule_date: str,
+    is_tomorrow: bool = False,
+    alias: Optional[str] = None,
+    outage_hours: Optional[float] = None,
+) -> str:
+    """
+    Format the Ukrainian new schedule published alert message.
+    Example:
+    '📅 З'явився новий графік ДТЕК на завтра (2026-12-11) для [Дім: Черга 1.1]! Без світла: 6 год.'
+    """
+    day_label = f"на завтра ({schedule_date})" if is_tomorrow else f"на {schedule_date}"
+    target_label = f"[{alias}: Черга {subgroup_id}]" if alias else f"черги {subgroup_id}"
+    msg = f"📅 З'явився новий графік ДТЕК {day_label} для {target_label}!"
+    if outage_hours is not None:
+        if outage_hours <= 0:
+            msg += " Відключень не заплановано."
+        else:
+            msg += f" Без світла: {outage_hours:g} год."
+    return msg
+
+
 # ============================================================================
 # NOTIFIER SERVICE IMPLEMENTATION
 # ============================================================================
@@ -676,265 +699,454 @@ class NotifierService:
 
         return notifications_sent
 
+    @staticmethod
+    def _extract_schedule_meta(sched: Any, default_date: str) -> Dict[str, Any]:
+        """Extract normalized payload, metadata, groups, and SHA-256 hash from a schedule."""
+        if hasattr(sched, "model_dump_json"):
+            payload_json = sched.model_dump_json()
+            schedule_date = getattr(sched, "date", None) or default_date
+            is_emergency = bool(getattr(sched, "is_emergency", False))
+            emergency_message = getattr(sched, "emergency_message", None)
+            data_source = getattr(sched, "data_source", "direct_scrape")
+            stale = bool(getattr(sched, "stale", False))
+            available_dates = list(getattr(sched, "available_dates", None) or [])
+            groups = getattr(sched, "groups", {}) or {}
+        elif isinstance(sched, dict):
+            payload_json = json.dumps(sched)
+            schedule_date = sched.get("date") or default_date
+            is_emergency = bool(sched.get("is_emergency", False))
+            emergency_message = sched.get("emergency_message")
+            data_source = sched.get("data_source", "direct_scrape")
+            stale = bool(sched.get("stale", False))
+            available_dates = list(sched.get("available_dates") or [])
+            groups = sched.get("groups", {}) or {}
+        else:
+            payload_json = str(sched)
+            schedule_date = default_date
+            is_emergency = False
+            emergency_message = None
+            data_source = "direct_scrape"
+            stale = False
+            available_dates = []
+            groups = {}
+
+        return {
+            "payload_json": payload_json,
+            "payload_hash": compute_schedule_sha256(payload_json),
+            "schedule_date": schedule_date,
+            "is_emergency": is_emergency,
+            "emergency_message": emergency_message,
+            "data_source": data_source,
+            "stale": stale,
+            "available_dates": available_dates,
+            "groups": groups,
+        }
+
+    @staticmethod
+    def _extract_group_slots(group_obj: Any) -> List[Dict[str, Any]]:
+        """Normalize a subgroup object or dict into a list of slot dicts."""
+        if group_obj is None:
+            return []
+        raw_slots = (
+            group_obj.slots
+            if hasattr(group_obj, "slots")
+            else (group_obj.get("slots", []) if isinstance(group_obj, dict) else [])
+        )
+        slots: List[Dict[str, Any]] = []
+        for idx, s in enumerate(raw_slots):
+            st = s.get("status", "") if isinstance(s, dict) else getattr(s, "status", str(s))
+            if hasattr(st, "value"):
+                st = st.value
+            slots.append({"slot_index": idx, "status": str(st)})
+        return slots
+
+    async def _get_cache_record(self, cache_key: str) -> Optional[Any]:
+        """Fetch a schedule_cache record by key."""
+        if hasattr(self.db, "cache") and hasattr(self.db.cache, "get_cache"):
+            return await self.db.cache.get_cache(cache_key)
+        rows = await self._execute_query(
+            "SELECT region_code, schedule_date, payload_json, payload_hash FROM schedule_cache WHERE region_code = ?;",
+            (cache_key,),
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        return {
+            "region_code": row["region_code"] if isinstance(row, dict) or hasattr(row, "keys") else row[0],
+            "schedule_date": row["schedule_date"] if isinstance(row, dict) or hasattr(row, "keys") else row[1],
+            "payload_json": row["payload_json"] if isinstance(row, dict) or hasattr(row, "keys") else row[2],
+            "payload_hash": row["payload_hash"] if isinstance(row, dict) or hasattr(row, "keys") else row[3],
+        }
+
+    async def _set_cache_record(self, cache_key: str, meta: Dict[str, Any]) -> None:
+        """Persist a schedule_cache record by key."""
+        if hasattr(self.db, "cache") and hasattr(self.db.cache, "set_cache"):
+            await self.db.cache.set_cache(
+                region_code=cache_key,
+                schedule_date=meta["schedule_date"],
+                payload_json=meta["payload_json"],
+                payload_hash=meta["payload_hash"],
+                is_emergency=meta["is_emergency"],
+                emergency_message=meta["emergency_message"],
+                data_source=meta["data_source"],
+            )
+        else:
+            await self._execute_write(
+                """
+                INSERT INTO schedule_cache (
+                    region_code, schedule_date, payload_json, payload_hash,
+                    is_emergency, emergency_message, data_source, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(region_code) DO UPDATE SET
+                    schedule_date = excluded.schedule_date,
+                    payload_json = excluded.payload_json,
+                    payload_hash = excluded.payload_hash,
+                    is_emergency = excluded.is_emergency,
+                    emergency_message = excluded.emergency_message,
+                    data_source = excluded.data_source,
+                    updated_at = CURRENT_TIMESTAMP;
+                """,
+                (
+                    cache_key,
+                    meta["schedule_date"],
+                    meta["payload_json"],
+                    meta["payload_hash"],
+                    int(meta["is_emergency"]),
+                    meta["emergency_message"],
+                    meta["data_source"],
+                ),
+            )
+
+    async def _get_subscribers(self, region: str, norm_sub: str) -> List[Dict[str, Any]]:
+        """Query active subscribers for a given region and normalized subgroup."""
+        if hasattr(self.db, "slots") and hasattr(self.db.slots, "get_subscribers_by_subgroup"):
+            return await self.db.slots.get_subscribers_by_subgroup(region, norm_sub)
+
+        sub_sql = """
+        SELECT u.user_id, u.chat_id, u.first_name, s.slot_number, s.alias, s.region_code, s.group_id, s.subgroup_id, u.thread_id
+        FROM user_slots s
+        JOIN users u ON s.user_id = u.user_id
+        WHERE s.region_code = ? AND s.subgroup_id = ? AND u.is_active = 1;
+        """
+        sub_rows = await self._execute_query(sub_sql, (region, norm_sub))
+        subscribers: List[Dict[str, Any]] = []
+        for sr in sub_rows:
+            has_keys = isinstance(sr, dict) or hasattr(sr, "keys")
+            subscribers.append({
+                "user_id": sr["user_id"] if has_keys else sr[0],
+                "chat_id": sr["chat_id"] if has_keys else sr[1],
+                "slot_number": sr["slot_number"] if has_keys else sr[3],
+                "alias": sr["alias"] if has_keys else sr[4],
+                "thread_id": sr["thread_id"] if has_keys and "thread_id" in sr.keys() else (sr[8] if not has_keys and len(sr) > 8 else None),
+            })
+        return subscribers
+
+    async def _get_user_notify_settings(self, user_id: int) -> Tuple[bool, int, int]:
+        """Return (notify_schedule_change, silent_hours_start, silent_hours_end) for user."""
+        notify_change = True
+        silent_start = 23
+        silent_end = 7
+        if hasattr(self.db, "settings") and hasattr(self.db.settings, "get_settings"):
+            st = await self.db.settings.get_settings(user_id)
+            notify_change = getattr(st, "notify_schedule_change", True)
+            silent_start = getattr(st, "silent_hours_start", 23)
+            silent_end = getattr(st, "silent_hours_end", 7)
+        else:
+            set_rows = await self._execute_query(
+                "SELECT notify_schedule_change, silent_hours_start, silent_hours_end FROM notification_settings WHERE user_id = ?;",
+                (user_id,),
+            )
+            if set_rows:
+                s_r = set_rows[0]
+                has_keys = isinstance(s_r, dict) or hasattr(s_r, "keys")
+                notify_change = bool(s_r["notify_schedule_change"] if has_keys else s_r[0])
+                silent_start = int(s_r["silent_hours_start"] if has_keys else s_r[1])
+                silent_end = int(s_r["silent_hours_end"] if has_keys else s_r[2])
+        return notify_change, silent_start, silent_end
+
+    async def _is_notification_sent(
+        self,
+        user_id: int,
+        slot_number: int,
+        event_type: str,
+        target_time_str: str,
+    ) -> bool:
+        """Check whether an alert has already been recorded in notification_history."""
+        if hasattr(self.db, "history") and hasattr(self.db.history, "is_notification_sent"):
+            return await self.db.history.is_notification_sent(
+                user_id, slot_number, event_type, target_time_str
+            )
+        dup_rows = await self._execute_query(
+            "SELECT 1 FROM notification_history WHERE user_id = ? AND slot_number = ? AND event_type = ? AND target_time = ? LIMIT 1;",
+            (user_id, slot_number, event_type, target_time_str),
+        )
+        return bool(dup_rows)
+
+    async def _record_notification(
+        self,
+        user_id: int,
+        slot_number: int,
+        event_type: str,
+        target_time_str: str,
+        hash_sent: str,
+        target_slot_index: Optional[int],
+    ) -> None:
+        """Persist a sent alert in notification_history."""
+        if hasattr(self.db, "history") and hasattr(self.db.history, "record_notification"):
+            await self.db.history.record_notification(
+                user_id=user_id,
+                slot_number=slot_number,
+                event_type=event_type,
+                target_time=target_time_str,
+                hash_sent=hash_sent,
+                target_slot_index=target_slot_index,
+            )
+        else:
+            await self._execute_write(
+                """
+                INSERT INTO notification_history (
+                    user_id, slot_number, event_type, target_slot_index, target_time, hash_sent, sent_at
+                ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP);
+                """,
+                (user_id, slot_number, event_type, target_slot_index, target_time_str, hash_sent),
+            )
+
+    async def _notify_new_schedule(
+        self,
+        region: str,
+        schedule_date: str,
+        groups: Dict[str, Any],
+        new_hash: str,
+        current_time: datetime,
+        is_tomorrow: bool = False,
+    ) -> int:
+        """Notify active subscribers in a region that a new schedule has appeared."""
+        notifications_sent = 0
+        target_time_str = f"{schedule_date} 00:00:00"
+
+        for g_key, g_new in groups.items():
+            norm_sub = g_key.replace("GPV", "").strip()
+            slots = self._extract_group_slots(g_new)
+            off_count = sum(1 for s in slots if s.get("status") == "OFF")
+            outage_hours = off_count * 0.5 if slots else None
+
+            subscribers = await self._get_subscribers(region, norm_sub)
+            for sub in subscribers:
+                try:
+                    uid = sub["user_id"]
+                    cid = sub["chat_id"]
+                    snum = sub["slot_number"]
+                    alias = sub.get("alias")
+                    tid = sub.get("thread_id")
+
+                    notify_change, silent_start, silent_end = await self._get_user_notify_settings(uid)
+                    if not notify_change or is_in_silent_hours(current_time, silent_start, silent_end):
+                        continue
+
+                    if await self._is_notification_sent(uid, snum, "new_schedule", target_time_str):
+                        continue
+
+                    msg = format_new_schedule_message(
+                        subgroup_id=norm_sub,
+                        schedule_date=schedule_date,
+                        is_tomorrow=is_tomorrow,
+                        alias=alias,
+                        outage_hours=outage_hours,
+                    )
+                    await self.rate_limiter.acquire()
+                    sent = await self._send_telegram_message(cid, msg, user_id=uid, thread_id=tid)
+                    if sent:
+                        await self._record_notification(
+                            user_id=uid,
+                            slot_number=snum,
+                            event_type="new_schedule",
+                            target_time_str=target_time_str,
+                            hash_sent=new_hash,
+                            target_slot_index=0,
+                        )
+                        notifications_sent += 1
+                except Exception as sub_exc:
+                    logger.warning("Error notifying subscriber %s for new schedule: %s", sub.get("user_id"), sub_exc)
+
+        return notifications_sent
+
+    async def _notify_schedule_diffs(
+        self,
+        region: str,
+        schedule_date: str,
+        old_groups: Dict[str, Any],
+        new_groups: Dict[str, Any],
+        new_hash: str,
+        current_time: datetime,
+    ) -> int:
+        """Detect per-subgroup diffs and notify active subscribers."""
+        notifications_sent = 0
+
+        for g_key, g_new in new_groups.items():
+            norm_sub = g_key.replace("GPV", "").strip()
+            new_slots = self._extract_group_slots(g_new)
+            old_sub_obj = old_groups.get(g_key) or old_groups.get(norm_sub) or old_groups.get(f"GPV{norm_sub}")
+            old_slots = self._extract_group_slots(old_sub_obj)
+
+            diffs = detect_schedule_revision_diffs(old_slots, new_slots)
+            if not diffs:
+                continue
+
+            subscribers = await self._get_subscribers(region, norm_sub)
+            for sub in subscribers:
+                try:
+                    uid = sub["user_id"]
+                    cid = sub["chat_id"]
+                    snum = sub["slot_number"]
+                    tid = sub.get("thread_id")
+
+                    notify_change, silent_start, silent_end = await self._get_user_notify_settings(uid)
+                    if not notify_change or is_in_silent_hours(current_time, silent_start, silent_end):
+                        continue
+
+                    target_slot = diffs[0]["start_slot_index"]
+                    start_t, _ = get_slot_time_bounds(target_slot)
+                    target_time_str = f"{schedule_date} {start_t}:00"
+
+                    if await self._is_notification_sent(uid, snum, "schedule_diff", target_time_str):
+                        continue
+
+                    diff_msg = format_schedule_diff_message(norm_sub, diffs)
+                    await self.rate_limiter.acquire()
+                    sent = await self._send_telegram_message(cid, diff_msg, user_id=uid, thread_id=tid)
+                    if sent:
+                        await self._record_notification(
+                            user_id=uid,
+                            slot_number=snum,
+                            event_type="schedule_diff",
+                            target_time_str=target_time_str,
+                            hash_sent=new_hash,
+                            target_slot_index=target_slot,
+                        )
+                        notifications_sent += 1
+                except Exception as sub_exc:
+                    logger.warning("Error notifying subscriber %s for diff: %s", sub.get("user_id"), sub_exc)
+
+        return notifications_sent
+
+    async def _process_region_schedule(
+        self,
+        region: str,
+        cache_key: str,
+        sched: Any,
+        current_time: datetime,
+        is_tomorrow: bool = False,
+        notify_on_initial_cache: bool = False,
+    ) -> int:
+        """Compare a fetched schedule against cache_key and dispatch new/diff alerts."""
+        meta = self._extract_schedule_meta(sched, current_time.strftime("%Y-%m-%d"))
+        if meta["stale"] or meta["data_source"] == "mock":
+            return 0
+
+        cached_record = await self._get_cache_record(cache_key)
+        if cached_record is None:
+            sent = 0
+            if notify_on_initial_cache:
+                sent = await self._notify_new_schedule(
+                    region=region,
+                    schedule_date=meta["schedule_date"],
+                    groups=meta["groups"],
+                    new_hash=meta["payload_hash"],
+                    current_time=current_time,
+                    is_tomorrow=is_tomorrow,
+                )
+            await self._set_cache_record(cache_key, meta)
+            return sent
+
+        cached_date = (
+            cached_record.schedule_date
+            if hasattr(cached_record, "schedule_date")
+            else cached_record.get("schedule_date", "")
+        )
+        cached_hash = (
+            cached_record.payload_hash
+            if hasattr(cached_record, "payload_hash")
+            else cached_record.get("payload_hash", "")
+        )
+        cached_json = (
+            cached_record.payload_json
+            if hasattr(cached_record, "payload_json")
+            else cached_record.get("payload_json", "{}")
+        )
+
+        if cached_date != meta["schedule_date"]:
+            sent = await self._notify_new_schedule(
+                region=region,
+                schedule_date=meta["schedule_date"],
+                groups=meta["groups"],
+                new_hash=meta["payload_hash"],
+                current_time=current_time,
+                is_tomorrow=is_tomorrow,
+            )
+            await self._set_cache_record(cache_key, meta)
+            return sent
+
+        if meta["payload_hash"] == cached_hash:
+            return 0
+
+        old_data = json.loads(cached_json) if isinstance(cached_json, str) else cached_json
+        old_groups = old_data.get("groups", {}) if isinstance(old_data, dict) else {}
+        sent = await self._notify_schedule_diffs(
+            region=region,
+            schedule_date=meta["schedule_date"],
+            old_groups=old_groups,
+            new_groups=meta["groups"],
+            new_hash=meta["payload_hash"],
+            current_time=current_time,
+        )
+        await self._set_cache_record(cache_key, meta)
+        return sent
+
     async def check_schedule_diffs(self, current_time: datetime) -> int:
         """
-        Checks latest schedules for monitored DSO regions against schedule_cache.
-        On SHA-256 hash change, detects changed intervals per subgroup and dispatches
-        revision diff notifications to subscribed active users.
+        Checks latest schedules (today and tomorrow when available) for monitored DSO regions.
+        Dispatches notifications when a new schedule appears or an existing schedule is revised.
         """
+        if self.scraper is None or not hasattr(self.scraper, "get_schedule"):
+            return 0
+
         notifications_sent = 0
         monitored_regions = ["kyiv", "kyiv-region", "dnipro", "odesa"]
+        tomorrow_str = (current_time + timedelta(days=1)).strftime("%Y-%m-%d")
 
         for region in monitored_regions:
             try:
-                # 1. Fetch current cached record from database
-                cached_record = None
-                if hasattr(self.db, "cache") and hasattr(self.db.cache, "get_cache"):
-                    cached_record = await self.db.cache.get_cache(region)
-                else:
-                    rows = await self._execute_query(
-                        "SELECT region_code, schedule_date, payload_json, payload_hash FROM schedule_cache WHERE region_code = ?;",
-                        (region,),
-                    )
-                    if rows:
-                        row = rows[0]
-                        cached_record = {
-                            "region_code": row["region_code"] if isinstance(row, dict) or hasattr(row, "keys") else row[0],
-                            "schedule_date": row["schedule_date"] if isinstance(row, dict) or hasattr(row, "keys") else row[1],
-                            "payload_json": row["payload_json"] if isinstance(row, dict) or hasattr(row, "keys") else row[2],
-                            "payload_hash": row["payload_hash"] if isinstance(row, dict) or hasattr(row, "keys") else row[3],
-                        }
-
-                if self.scraper is None or not hasattr(self.scraper, "get_schedule"):
-                    continue
-
-                # 2. Fetch newly scraped schedule
                 new_sched = await self.scraper.get_schedule(region)
                 if new_sched is None:
                     continue
 
-                if hasattr(new_sched, "model_dump_json"):
-                    new_payload = new_sched.model_dump_json()
-                    schedule_date = getattr(new_sched, "date", current_time.strftime("%Y-%m-%d"))
-                    is_emergency = getattr(new_sched, "is_emergency", False)
-                    emergency_message = getattr(new_sched, "emergency_message", None)
-                    data_source = getattr(new_sched, "data_source", "direct_scrape")
-                elif isinstance(new_sched, dict):
-                    new_payload = json.dumps(new_sched)
-                    schedule_date = new_sched.get("date", current_time.strftime("%Y-%m-%d"))
-                    is_emergency = new_sched.get("is_emergency", False)
-                    emergency_message = new_sched.get("emergency_message", None)
-                    data_source = new_sched.get("data_source", "direct_scrape")
-                else:
-                    new_payload = str(new_sched)
-                    schedule_date = current_time.strftime("%Y-%m-%d")
-                    is_emergency = False
-                    emergency_message = None
-                    data_source = "direct_scrape"
-
-                new_hash = compute_schedule_sha256(new_payload)
-
-                # If no cache exists, save initial cache record and proceed
-                if cached_record is None:
-                    if hasattr(self.db, "cache") and hasattr(self.db.cache, "set_cache"):
-                        await self.db.cache.set_cache(
-                            region_code=region,
-                            schedule_date=schedule_date,
-                            payload_json=new_payload,
-                            payload_hash=new_hash,
-                            is_emergency=is_emergency,
-                            emergency_message=emergency_message,
-                            data_source=data_source,
-                        )
-                    continue
-
-                cached_date = (
-                    cached_record.schedule_date
-                    if hasattr(cached_record, "schedule_date")
-                    else cached_record.get("schedule_date", "")
-                )
-                cached_hash = (
-                    cached_record.payload_hash
-                    if hasattr(cached_record, "payload_hash")
-                    else cached_record.get("payload_hash", "")
-                )
-                cached_json = (
-                    cached_record.payload_json
-                    if hasattr(cached_record, "payload_json")
-                    else cached_record.get("payload_json", "{}")
+                notifications_sent += await self._process_region_schedule(
+                    region=region,
+                    cache_key=f"notif:{region}",
+                    sched=new_sched,
+                    current_time=current_time,
+                    is_tomorrow=False,
+                    notify_on_initial_cache=False,
                 )
 
-                # New calendar day: roll cache forward silently instead of diffing yesterday vs today
-                if cached_date != schedule_date:
-                    if hasattr(self.db, "cache") and hasattr(self.db.cache, "set_cache"):
-                        await self.db.cache.set_cache(
-                            region_code=region,
-                            schedule_date=schedule_date,
-                            payload_json=new_payload,
-                            payload_hash=new_hash,
-                            is_emergency=is_emergency,
-                            emergency_message=emergency_message,
-                            data_source=data_source,
-                        )
-                    continue
-
-                # Hashes identical: no schedule revision
-                if new_hash == cached_hash:
-                    continue
-
-                # Hashes differ: schedule has been revised!
-                old_data = json.loads(cached_json) if isinstance(cached_json, str) else cached_json
-                old_groups = old_data.get("groups", {}) if isinstance(old_data, dict) else {}
-
-                new_groups = (
-                    new_sched.groups
-                    if hasattr(new_sched, "groups")
-                    else (new_sched.get("groups", {}) if isinstance(new_sched, dict) else {})
-                )
-
-                # Check each subgroup for changed intervals
-                for g_key, g_new in new_groups.items():
-                    norm_sub = g_key.replace("GPV", "").strip()
-
-                    # Extract new slots
-                    raw_new_slots = (
-                        g_new.slots
-                        if hasattr(g_new, "slots")
-                        else (g_new.get("slots", []) if isinstance(g_new, dict) else [])
-                    )
-                    new_slots = []
-                    for idx, s in enumerate(raw_new_slots):
-                        st = s.get("status", "") if isinstance(s, dict) else getattr(s, "status", str(s))
-                        if hasattr(st, "value"):
-                            st = st.value
-                        new_slots.append({"slot_index": idx, "status": str(st)})
-
-                    # Extract matching old slots
-                    old_sub_obj = old_groups.get(g_key) or old_groups.get(norm_sub) or old_groups.get(f"GPV{norm_sub}")
-                    raw_old_slots = (
-                        old_sub_obj.get("slots", [])
-                        if isinstance(old_sub_obj, dict)
-                        else getattr(old_sub_obj, "slots", [])
-                    )
-                    old_slots = []
-                    for idx, s in enumerate(raw_old_slots):
-                        st = s.get("status", "") if isinstance(s, dict) else getattr(s, "status", str(s))
-                        if hasattr(st, "value"):
-                            st = st.value
-                        old_slots.append({"slot_index": idx, "status": str(st)})
-
-                    diffs = detect_schedule_revision_diffs(old_slots, new_slots)
-                    if not diffs:
-                        continue
-
-                    # Query active subscribers for this region and subgroup
-                    subscribers: List[Dict[str, Any]] = []
-                    if hasattr(self.db, "slots") and hasattr(self.db.slots, "get_subscribers_by_subgroup"):
-                        subscribers = await self.db.slots.get_subscribers_by_subgroup(region, norm_sub)
-                    else:
-                        sub_sql = """
-                        SELECT u.user_id, u.chat_id, u.first_name, s.slot_number, s.alias, s.region_code, s.group_id, s.subgroup_id, u.thread_id
-                        FROM user_slots s
-                        JOIN users u ON s.user_id = u.user_id
-                        WHERE s.region_code = ? AND s.subgroup_id = ? AND u.is_active = 1;
-                        """
-                        sub_rows = await self._execute_query(sub_sql, (region, norm_sub))
-                        for sr in sub_rows:
-                            subscribers.append({
-                                "user_id": sr["user_id"] if isinstance(sr, dict) or hasattr(sr, "keys") else sr[0],
-                                "chat_id": sr["chat_id"] if isinstance(sr, dict) or hasattr(sr, "keys") else sr[1],
-                                "slot_number": sr["slot_number"] if isinstance(sr, dict) or hasattr(sr, "keys") else sr[3],
-                                "thread_id": sr["thread_id"] if (isinstance(sr, dict) or hasattr(sr, "keys")) and "thread_id" in sr.keys() else (sr[8] if not isinstance(sr, dict) and len(sr) > 8 else None),
-                            })
-
-                    for sub in subscribers:
-                        try:
-                            uid = sub["user_id"]
-                            cid = sub["chat_id"]
-                            snum = sub["slot_number"]
-                            tid = sub.get("thread_id")
-
-                            # Check user notification settings
-                            notify_change = True
-                            silent_start = 23
-                            silent_end = 7
-                            if hasattr(self.db, "settings") and hasattr(self.db.settings, "get_settings"):
-                                st = await self.db.settings.get_settings(uid)
-                                notify_change = getattr(st, "notify_schedule_change", True)
-                                silent_start = getattr(st, "silent_hours_start", 23)
-                                silent_end = getattr(st, "silent_hours_end", 7)
-                            else:
-                                set_rows = await self._execute_query(
-                                    "SELECT notify_schedule_change, silent_hours_start, silent_hours_end FROM notification_settings WHERE user_id = ?;",
-                                    (uid,),
-                                )
-                                if set_rows:
-                                    s_r = set_rows[0]
-                                    notify_change = bool(s_r["notify_schedule_change"] if isinstance(s_r, dict) or hasattr(s_r, "keys") else s_r[0])
-                                    silent_start = int(s_r["silent_hours_start"] if isinstance(s_r, dict) or hasattr(s_r, "keys") else s_r[1])
-                                    silent_end = int(s_r["silent_hours_end"] if isinstance(s_r, dict) or hasattr(s_r, "keys") else s_r[2])
-
-                            if not notify_change:
-                                continue
-                            if is_in_silent_hours(current_time, silent_start, silent_end):
-                                continue
-
-                            target_slot = diffs[0]["start_slot_index"]
-                            start_t, _ = get_slot_time_bounds(target_slot)
-                            target_time_str = f"{schedule_date} {start_t}:00"
-
-                            # Deduplication check via notification_history
-                            if hasattr(self.db, "history") and hasattr(self.db.history, "is_notification_sent"):
-                                is_dup = await self.db.history.is_notification_sent(
-                                    uid, snum, "schedule_diff", target_time_str
-                                )
-                            else:
-                                dup_rows = await self._execute_query(
-                                    "SELECT 1 FROM notification_history WHERE user_id = ? AND slot_number = ? AND event_type = 'schedule_diff' AND target_time = ? LIMIT 1;",
-                                    (uid, snum, target_time_str),
-                                )
-                                is_dup = bool(dup_rows)
-
-                            if is_dup:
-                                continue
-
-                            diff_msg = format_schedule_diff_message(norm_sub, diffs)
-                            await self.rate_limiter.acquire()
-                            sent = await self._send_telegram_message(cid, diff_msg, user_id=uid, thread_id=tid)
-                            if sent:
-                                if hasattr(self.db, "history") and hasattr(self.db.history, "record_notification"):
-                                    await self.db.history.record_notification(
-                                        user_id=uid,
-                                        slot_number=snum,
-                                        event_type="schedule_diff",
-                                        target_time=target_time_str,
-                                        hash_sent=new_hash,
-                                        target_slot_index=target_slot,
-                                    )
-                                else:
-                                    await self._execute_write(
-                                        """
-                                        INSERT INTO notification_history (
-                                            user_id, slot_number, event_type, target_slot_index, target_time, hash_sent, sent_at
-                                        ) VALUES (?, ?, 'schedule_diff', ?, ?, ?, CURRENT_TIMESTAMP);
-                                        """,
-                                        (uid, snum, target_slot, target_time_str, new_hash),
-                                    )
-                                notifications_sent += 1
-                        except Exception as sub_exc:
-                            logger.warning("Error notifying subscriber %s for diff: %s", sub.get("user_id"), sub_exc)
-
-                # Update cache with revised schedule
-                if hasattr(self.db, "cache") and hasattr(self.db.cache, "set_cache"):
-                    await self.db.cache.set_cache(
-                        region_code=region,
-                        schedule_date=schedule_date,
-                        payload_json=new_payload,
-                        payload_hash=new_hash,
-                        is_emergency=is_emergency,
-                        emergency_message=emergency_message,
-                        data_source=data_source,
-                    )
+                meta = self._extract_schedule_meta(new_sched, current_time.strftime("%Y-%m-%d"))
+                if tomorrow_str in meta["available_dates"] and not meta["stale"] and meta["data_source"] != "mock":
+                    try:
+                        tmw_sched = await self.scraper.get_schedule(region, target_date=tomorrow_str)
+                    except TypeError:
+                        tmw_sched = None
+                    if tmw_sched is not None:
+                        tmw_meta = self._extract_schedule_meta(tmw_sched, tomorrow_str)
+                        if tmw_meta["schedule_date"] == tomorrow_str:
+                            notifications_sent += await self._process_region_schedule(
+                                region=region,
+                                cache_key=f"notif:{region}:tomorrow",
+                                sched=tmw_sched,
+                                current_time=current_time,
+                                is_tomorrow=True,
+                                notify_on_initial_cache=True,
+                            )
             except Exception as reg_exc:
                 logger.warning("Error checking schedule diffs for region %s: %s", region, reg_exc)
 
