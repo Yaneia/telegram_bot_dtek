@@ -210,6 +210,8 @@ def is_in_silent_hours(dt: datetime, start_hour: int = 23, end_hour: int = 7) ->
 def format_schedule_diff_message(
     subgroup_id: str,
     diffs: List[Dict[str, Any]],
+    schedule_date: Optional[str] = None,
+    is_tomorrow: bool = False,
 ) -> str:
     """
     Format the Ukrainian schedule revision diff alert message.
@@ -231,7 +233,11 @@ def format_schedule_diff_message(
             desc = "змінено графік"
         ranges_text.append(f"{desc} {t_range}")
     summary = "; ".join(ranges_text)
-    return f"📢 Графік ДТЕК змінено! У вашій черзі {subgroup_id} {summary}."
+    if is_tomorrow and schedule_date:
+        header = f"📢 Графік ДТЕК на завтра ({schedule_date}) змінено!"
+    else:
+        header = "📢 Графік ДТЕК змінено!"
+    return f"{header} У вашій черзі {subgroup_id} {summary}."
 
 
 def format_new_schedule_message(
@@ -871,16 +877,30 @@ class NotifierService:
         slot_number: int,
         event_type: str,
         target_time_str: str,
+        hash_sent: Optional[str] = None,
     ) -> bool:
         """Check whether an alert has already been recorded in notification_history."""
         if hasattr(self.db, "history") and hasattr(self.db.history, "is_notification_sent"):
+            if hash_sent is not None:
+                try:
+                    return await self.db.history.is_notification_sent(
+                        user_id, slot_number, event_type, target_time_str, hash_sent=hash_sent
+                    )
+                except TypeError:
+                    pass
             return await self.db.history.is_notification_sent(
                 user_id, slot_number, event_type, target_time_str
             )
-        dup_rows = await self._execute_query(
-            "SELECT 1 FROM notification_history WHERE user_id = ? AND slot_number = ? AND event_type = ? AND target_time = ? LIMIT 1;",
-            (user_id, slot_number, event_type, target_time_str),
-        )
+        if hash_sent is not None:
+            dup_rows = await self._execute_query(
+                "SELECT 1 FROM notification_history WHERE user_id = ? AND slot_number = ? AND event_type = ? AND target_time = ? AND hash_sent = ? LIMIT 1;",
+                (user_id, slot_number, event_type, target_time_str, hash_sent),
+            )
+        else:
+            dup_rows = await self._execute_query(
+                "SELECT 1 FROM notification_history WHERE user_id = ? AND slot_number = ? AND event_type = ? AND target_time = ? LIMIT 1;",
+                (user_id, slot_number, event_type, target_time_str),
+            )
         return bool(dup_rows)
 
     async def _record_notification(
@@ -979,6 +999,7 @@ class NotifierService:
         new_groups: Dict[str, Any],
         new_hash: str,
         current_time: datetime,
+        is_tomorrow: bool = False,
     ) -> int:
         """Detect per-subgroup diffs and notify active subscribers."""
         notifications_sent = 0
@@ -1009,10 +1030,17 @@ class NotifierService:
                     start_t, _ = get_slot_time_bounds(target_slot)
                     target_time_str = f"{schedule_date} {start_t}:00"
 
-                    if await self._is_notification_sent(uid, snum, "schedule_diff", target_time_str):
+                    if await self._is_notification_sent(
+                        uid, snum, "schedule_diff", target_time_str, hash_sent=new_hash
+                    ):
                         continue
 
-                    diff_msg = format_schedule_diff_message(norm_sub, diffs)
+                    diff_msg = format_schedule_diff_message(
+                        norm_sub,
+                        diffs,
+                        schedule_date=schedule_date,
+                        is_tomorrow=is_tomorrow,
+                    )
                     await self.rate_limiter.acquire()
                     sent = await self._send_telegram_message(cid, diff_msg, user_id=uid, thread_id=tid)
                     if sent:
@@ -1099,6 +1127,7 @@ class NotifierService:
             new_groups=meta["groups"],
             new_hash=meta["payload_hash"],
             current_time=current_time,
+            is_tomorrow=is_tomorrow,
         )
         await self._set_cache_record(cache_key, meta)
         return sent

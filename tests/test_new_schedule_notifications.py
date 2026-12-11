@@ -311,6 +311,65 @@ class TestNewScheduleNotifications(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_multiple_revisions_starting_at_same_slot_both_notify(self) -> None:
+        async def _run() -> None:
+            bot = _DummyBot()
+            scraper = _MockScraper()
+            notifier = NotifierService(bot=bot, db=self.repo, scraper=scraper)
+
+            today = "2026-12-11"
+            scraper.set_schedule("kyiv", _make_regional_response("kyiv", today, off_indices=[]))
+            await notifier.check_schedule_diffs(datetime(2026, 12, 11, 9, 0, tzinfo=KYIV_TZ))
+            self.assertEqual(len(bot.sent_messages), 0)
+
+            # Revision 1: 14:00-15:00 (slots 28, 29) turned OFF
+            scraper.set_schedule("kyiv", _make_regional_response("kyiv", today, off_indices=[28, 29]))
+            sent1 = await notifier.check_schedule_diffs(datetime(2026, 12, 11, 10, 0, tzinfo=KYIV_TZ))
+            self.assertEqual(sent1, 1)
+            self.assertIn("з 14:00 до 15:00", bot.sent_messages[0]["text"])
+
+            # Revision 2: 14:00-16:00 (slots 28..31) turned OFF -> starts at same slot 28!
+            scraper.set_schedule("kyiv", _make_regional_response("kyiv", today, off_indices=[28, 29, 30, 31]))
+            sent2 = await notifier.check_schedule_diffs(datetime(2026, 12, 11, 11, 0, tzinfo=KYIV_TZ))
+            self.assertEqual(sent2, 1)
+            self.assertEqual(len(bot.sent_messages), 2)
+            self.assertIn("з 15:00 до 16:00", bot.sent_messages[1]["text"])
+
+        asyncio.run(_run())
+
+    def test_tomorrow_schedule_revision_notifies_with_tomorrow_label(self) -> None:
+        async def _run() -> None:
+            bot = _DummyBot()
+            scraper = _MockScraper()
+            notifier = NotifierService(bot=bot, db=self.repo, scraper=scraper)
+
+            today = "2026-12-10"
+            tomorrow = "2026-12-11"
+            scraper.set_schedule(
+                "kyiv",
+                _make_regional_response("kyiv", today, available_dates=[today, tomorrow]),
+            )
+            scraper.set_schedule(
+                "kyiv",
+                _make_regional_response("kyiv", tomorrow, available_dates=[today, tomorrow], off_indices=[10, 11]),
+                target_date=tomorrow,
+            )
+            await notifier.check_schedule_diffs(datetime(2026, 12, 10, 18, 0, tzinfo=KYIV_TZ))
+            self.assertEqual(len(bot.sent_messages), 1)
+
+            # Tomorrow's schedule is revised
+            scraper.set_schedule(
+                "kyiv",
+                _make_regional_response("kyiv", tomorrow, available_dates=[today, tomorrow], off_indices=[10, 11, 12, 13]),
+                target_date=tomorrow,
+            )
+            sent = await notifier.check_schedule_diffs(datetime(2026, 12, 10, 19, 0, tzinfo=KYIV_TZ))
+            self.assertEqual(sent, 1)
+            self.assertEqual(len(bot.sent_messages), 2)
+            self.assertIn("на завтра (2026-12-11) змінено", bot.sent_messages[1]["text"])
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

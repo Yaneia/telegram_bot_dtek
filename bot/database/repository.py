@@ -677,14 +677,23 @@ class NotificationHistoryRepository:
         event_type: str,
         target_time: str,
         conn: Optional[Union[aiosqlite.Connection, Any]] = None,
+        hash_sent: Optional[str] = None,
     ) -> bool:
         """Check whether a notification alert has already been dispatched using index idx_notif_dedup."""
-        sql = """
-        SELECT 1 FROM notification_history
-        WHERE user_id = ? AND slot_number = ? AND event_type = ? AND target_time = ?
-        LIMIT 1;
-        """
-        params = (user_id, slot_number, event_type, target_time)
+        if hash_sent is not None:
+            sql = """
+            SELECT 1 FROM notification_history
+            WHERE user_id = ? AND slot_number = ? AND event_type = ? AND target_time = ? AND hash_sent = ?
+            LIMIT 1;
+            """
+            params: tuple = (user_id, slot_number, event_type, target_time, hash_sent)
+        else:
+            sql = """
+            SELECT 1 FROM notification_history
+            WHERE user_id = ? AND slot_number = ? AND event_type = ? AND target_time = ?
+            LIMIT 1;
+            """
+            params = (user_id, slot_number, event_type, target_time)
         if conn is not None:
             cur = await conn.execute(sql, params)
             row = await cur.fetchone()
