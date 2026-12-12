@@ -7307,9 +7307,9 @@
     "updateFact": "11.12.2026 22:29"
   },
   "lastUpdateStatus": {
-    "status": "parsed",
-    "ok": true,
-    "at": "2026-12-11T22:10:17.351Z",
-    "attempt": 1
+    "status": "error",
+    "ok": false,
+    "message": "No DisconSchedule found in HTML (784 bytes)",
+    "at": "2026-12-12T14:26:53.128Z"
   }
 }
