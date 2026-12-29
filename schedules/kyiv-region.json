@@ -2701,7 +2701,7 @@
   "lastUpdateStatus": {
     "status": "error",
     "ok": false,
-    "message": "No DisconSchedule found in HTML (375820 bytes)",
-    "at": "2026-12-29T10:01:58.409Z"
+    "message": "No DisconSchedule found in HTML (375652 bytes)",
+    "at": "2026-12-29T10:20:43.963Z"
   }
 }
