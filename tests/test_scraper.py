@@ -122,7 +122,12 @@ class TestScraperTier1(unittest.TestCase):
         if scrape_fn is None:
             self.skipTest("No schedule retrieval method found on scraper")
 
-        tier1_mock = AsyncMock(return_value=MOCK_KYIV_RAW)
+        from zoneinfo import ZoneInfo
+
+        today_str = datetime.now(ZoneInfo("Europe/Kyiv")).strftime("%Y-%m-%d")
+        fresh_payload = dict(MOCK_KYIV_RAW)
+        fresh_payload["date"] = today_str
+        tier1_mock = AsyncMock(return_value=fresh_payload)
         tier2_mock = AsyncMock()
         tier3_mock = AsyncMock()
         tier4_mock = AsyncMock()
@@ -157,7 +162,10 @@ class TestScraperTier1(unittest.TestCase):
         if scrape_fn is None:
             self.skipTest("No schedule retrieval method found on scraper")
 
+        from zoneinfo import ZoneInfo
+
         mirror_payload = dict(MOCK_KYIV_RAW)
+        mirror_payload["date"] = datetime.now(ZoneInfo("Europe/Kyiv")).strftime("%Y-%m-%d")
         mirror_payload["data_source"] = "github_mirror"
 
         tier1_mock = AsyncMock(side_effect=TimeoutError("Tier 1 TLS direct connection timeout"))
@@ -195,7 +203,10 @@ class TestScraperTier1(unittest.TestCase):
         if scrape_fn is None:
             self.skipTest("No schedule retrieval method found on scraper")
 
+        from zoneinfo import ZoneInfo
+
         yasno_payload = dict(MOCK_KYIV_RAW)
+        yasno_payload["date"] = datetime.now(ZoneInfo("Europe/Kyiv")).strftime("%Y-%m-%d")
         yasno_payload["data_source"] = "yasno_api"
 
         tier1_mock = AsyncMock(side_effect=ConnectionError("Tier 1 WAF blocked"))
@@ -373,7 +384,10 @@ class TestScraperTier2(unittest.TestCase):
         if scrape_fn is None:
             self.skipTest("No schedule retrieval method found on scraper")
 
+        from zoneinfo import ZoneInfo
+
         mirror_payload = dict(MOCK_KYIV_RAW)
+        mirror_payload["date"] = datetime.now(ZoneInfo("Europe/Kyiv")).strftime("%Y-%m-%d")
         mirror_payload["data_source"] = "github_mirror"
 
         tier1_mock = AsyncMock()
@@ -610,6 +624,89 @@ class TestScraperTier2(unittest.TestCase):
 
         self.assertEqual(res.date, "2027-01-01")
         self.assertEqual(res.updated_at, "2026-12-31T22:16:17.835Z")
+
+    def test_tier3_yasno_parses_planned_outages_schema(self) -> None:
+        """Tier 3 parses real YASNO planned-outages response into 48 half-hour slots."""
+        yasno_json = {
+            "14.1": {
+                "today": {
+                    "date": "2027-01-01T00:00:00+02:00",
+                    "status": "ScheduleApplies",
+                    "slots": [
+                        {"start": 0, "end": 60, "type": "NotPlanned"},
+                        {"start": 60, "end": 180, "type": "Definite"},
+                        {"start": 180, "end": 1440, "type": "NotPlanned"},
+                    ],
+                },
+                "tomorrow": {
+                    "date": "2027-01-02T00:00:00+02:00",
+                    "status": "WaitingForSchedule",
+                    "slots": [],
+                },
+                "updatedOn": "2026-12-31T18:00:03+00:00",
+            }
+        }
+        resp = MagicMock()
+        resp.raise_for_status = MagicMock()
+        resp.json = MagicMock(return_value=yasno_json)
+
+        fake_client = MagicMock()
+        fake_client.get = AsyncMock(return_value=resp)
+        fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+        fake_client.__aexit__ = AsyncMock(return_value=False)
+
+        fake_httpx = MagicMock()
+        fake_httpx.AsyncClient = MagicMock(return_value=fake_client)
+
+        scraper_cls = _get_scraper_class()
+        scraper = scraper_cls() if isinstance(scraper_cls, type) else scraper_cls
+        with patch("bot.services.scraper._HTTPX_AVAILABLE", True), \
+             patch("bot.services.scraper.httpx", fake_httpx):
+            res = asyncio.run(scraper._fetch_tier3_yasno("dnipro"))
+
+        self.assertEqual(res.data_source, "yasno_api")
+        self.assertEqual(res.date, "2027-01-01")
+        self.assertEqual(res.updated_at, "2026-12-31T18:00:03+00:00")
+        self.assertEqual(res.available_dates, ["2027-01-01"])
+        slots = res.groups["GPV14.1"].slots
+        self.assertEqual(len(slots), 48)
+        self.assertEqual(slots[0].status.value, "ON")
+        self.assertEqual(slots[1].status.value, "ON")
+        self.assertEqual(slots[2].status.value, "OFF")   # 01:00-01:30
+        self.assertEqual(slots[5].status.value, "OFF")   # 02:30-03:00
+        self.assertEqual(slots[6].status.value, "ON")    # 03:00-03:30
+
+    def test_per_region_pipeline_stale_tier2_continues_to_tier3_for_dnipro(self) -> None:
+        """For dnipro, stale Tier 2 schedule continues to Tier 3 YASNO and returns fresh data."""
+        from zoneinfo import ZoneInfo
+
+        today_str = datetime.now(ZoneInfo("Europe/Kyiv")).strftime("%Y-%m-%d")
+        stale_t2 = dict(MOCK_DNIPRO_RAW)
+        stale_t2["date"] = "2026-12-29"
+        stale_t2["data_source"] = "github_mirror"
+
+        fresh_t3 = dict(MOCK_DNIPRO_RAW)
+        fresh_t3["date"] = today_str
+        fresh_t3["data_source"] = "yasno_api"
+
+        scraper_cls = _get_scraper_class()
+        scraper = scraper_cls(enable_direct_scrape=False)
+        t2_mock = AsyncMock(return_value=stale_t2)
+        t3_mock = AsyncMock(return_value=fresh_t3)
+        t4_mock = AsyncMock()
+        t5_mock = AsyncMock()
+
+        with patch.object(scraper, "_fetch_tier2_mirror", t2_mock), \
+             patch.object(scraper, "_fetch_tier3_yasno", t3_mock), \
+             patch.object(scraper, "_fetch_tier4_cache", t4_mock), \
+             patch.object(scraper, "_fetch_tier5_mock", t5_mock):
+            res = asyncio.run(scraper.get_schedule("dnipro"))
+
+        t2_mock.assert_called_once()
+        t3_mock.assert_called_once()
+        t4_mock.assert_not_called()
+        t5_mock.assert_not_called()
+        self.assertEqual(_extract_source(res), "yasno_api")
 
 
 if __name__ == "__main__":

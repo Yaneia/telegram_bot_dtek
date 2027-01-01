@@ -12,8 +12,12 @@ concurrency:
 
 jobs:
   scrape:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        region: [kyiv, kyiv-region, dnipro, odesa]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -23,35 +27,54 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Cache Playwright dependencies
+      - name: Cache Playwright Chromium shell
         id: pw-cache
         uses: actions/cache@v6
         with:
           path: |
             node_modules
             ~/.cache/ms-playwright
-          key: ${{ runner.os }}-pw-${{ hashFiles('.github/workflows/scrape.yml', 'scripts/fetch_schedules.mjs') }}
+          key: ${{ runner.os }}-pw-shell-${{ hashFiles('.github/workflows/scrape.yml', 'scripts/fetch_schedules.mjs') }}
           restore-keys: |
-            ${{ runner.os }}-pw-
+            ${{ runner.os }}-pw-shell-
 
-      - name: Install Playwright (use pre-installed Chrome)
+      - name: Install Playwright Chromium headless shell
         run: |
-          if command -v google-chrome >/dev/null 2>&1; then
-            if [ ! -d "node_modules/playwright-core" ]; then
-              PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-save playwright-core
-            fi
-            echo "PLAYWRIGHT_CHANNEL=chrome" >> "$GITHUB_ENV"
-          else
-            if [ ! -d "node_modules/playwright-core" ]; then
-              npm install --no-save playwright-core
-            fi
-            if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
-              npx playwright install chromium --with-deps
-            fi
+          if [ ! -d "node_modules/playwright" ]; then
+            npm install --no-save playwright
+          fi
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
+            npx playwright install --only-shell chromium
           fi
 
-      - name: Fetch DTEK schedules
+      - name: Fetch DTEK schedule (${{ matrix.region }})
+        env:
+          REGION: ${{ matrix.region }}
         run: node scripts/fetch_schedules.mjs
+
+      - name: Upload region schedule artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: schedule-${{ matrix.region }}
+          path: schedules/${{ matrix.region }}.json
+          retention-days: 1
+          if-no-files-found: warn
+
+  commit:
+    needs: scrape
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download region schedule artifacts
+        uses: actions/download-artifact@v5
+        with:
+          pattern: schedule-*
+          path: schedules
+          merge-multiple: true
 
       - name: Commit & push updated schedules
         run: |

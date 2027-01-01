@@ -480,59 +480,155 @@ class ScraperCascade:
             groups=groups,
         )
 
-    async def _fetch_tier3_yasno(self, region: Union[DSORegion, str]) -> RegionalScheduleResponse:
-        """Tier 3: YASNO Retail API via httpx (timeout 3.5s). Kyiv and Dnipro only."""
+    async def _fetch_tier3_yasno(
+        self,
+        region: Union[DSORegion, str],
+        target_date: Optional[str] = None,
+    ) -> RegionalScheduleResponse:
+        """Tier 3: Official YASNO planned-outages API via httpx (timeout 4.0s). Kyiv and Dnipro only."""
         reg_str = self._normalize_region_str(region)
-        if reg_str not in ("kyiv", "dnipro"):
+        yasno_endpoints = {
+            "kyiv": "https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/25/dsos/902/planned-outages",
+            "dnipro": "https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/3/dsos/301/planned-outages",
+        }
+        url = yasno_endpoints.get(reg_str)
+        if url is None:
             raise ValueError(f"Tier 3 YASNO API is not available for region {reg_str}")
 
         try:
             reg_enum = DSORegion(reg_str)
         except Exception:
             reg_enum = DSORegion.KYIV
-        url = f"https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/{reg_str}"
 
         if not _HTTPX_AVAILABLE or httpx is None:
             raise RuntimeError("httpx is not installed; Tier 3 YASNO API unavailable")
 
-        async with httpx.AsyncClient(timeout=3.5) as client:
-            resp = await client.get(url)
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            resp = await client.get(url, headers={"Accept": "application/json"})
             resp.raise_for_status()
             data = resp.json()
 
-        if isinstance(data, dict) and "groups" in data:
+        if not isinstance(data, dict) or not data:
+            raise ValueError(f"Tier 3 YASNO returned empty/invalid payload for {reg_str}")
+
+        if "groups" in data:
             data["region_id"] = reg_str
             data["region_name"] = REGION_NAMES.get(reg_enum, reg_str)
             data["data_source"] = "yasno_api"
             data["stale"] = False
             return RegionalScheduleResponse(**data)
 
-        # Handle YASNO hourly list schema
         now_dt = datetime.now(KYIV_TZ)
-        if isinstance(data, list):
-            hour_map = {str(item.get("hour", 0) + 1): item.get("status", "maybe") for item in data}
-            slots = Normalizer.normalize(hour_map)
-            groups = {
-                "GPV1.1": SubgroupSchedule(group_id=1, subgroup_id="1.1", slots=slots)
-            }
-            return RegionalScheduleResponse(
-                region_id=reg_str,
-                region_name=REGION_NAMES.get(reg_enum, reg_str),
-                date=now_dt.strftime("%Y-%m-%d"),
-                updated_at=now_dt.isoformat(),
-                is_emergency=False,
-                emergency_message=None,
-                data_source="yasno_api",
-                stale=False,
-                groups=groups,
+        today_str = now_dt.strftime("%Y-%m-%d")
+        desired_date = target_date or today_str
+
+        # Collect available ScheduleApplies dates across groups
+        available_dates: List[str] = []
+        latest_updated: Optional[str] = None
+        for info in data.values():
+            if not isinstance(info, dict):
+                continue
+            upd = info.get("updatedOn")
+            if isinstance(upd, str) and (latest_updated is None or upd > latest_updated):
+                latest_updated = upd
+            for day_key in ("today", "tomorrow"):
+                day_obj = info.get(day_key)
+                if (
+                    isinstance(day_obj, dict)
+                    and day_obj.get("status") == "ScheduleApplies"
+                    and isinstance(day_obj.get("date"), str)
+                    and isinstance(day_obj.get("slots"), list)
+                ):
+                    d_str = day_obj["date"][:10]
+                    if d_str not in available_dates:
+                        available_dates.append(d_str)
+
+        available_dates.sort()
+        if not available_dates:
+            raise ValueError(f"Tier 3 YASNO has no ScheduleApplies dates for {reg_str}")
+
+        selected_date = desired_date if desired_date in available_dates else (
+            today_str if today_str in available_dates else available_dates[0]
+        )
+
+        groups: Dict[str, SubgroupSchedule] = {}
+        for group_key, info in data.items():
+            if not isinstance(info, dict):
+                continue
+            match = re.search(r"(?<!\d)(60|[1-5][0-9]|[1-9])\.([1-2])(?!\d)", str(group_key))
+            if not match:
+                continue
+            gid = int(match.group(1))
+            sgid = f"{match.group(1)}.{match.group(2)}"
+
+            day_slots_raw: Optional[List[Dict[str, Any]]] = None
+            for day_key in ("today", "tomorrow"):
+                day_obj = info.get(day_key)
+                if (
+                    isinstance(day_obj, dict)
+                    and day_obj.get("status") == "ScheduleApplies"
+                    and isinstance(day_obj.get("date"), str)
+                    and day_obj["date"][:10] == selected_date
+                    and isinstance(day_obj.get("slots"), list)
+                ):
+                    day_slots_raw = day_obj["slots"]
+                    break
+
+            if day_slots_raw is None:
+                continue
+
+            statuses: List[IntervalStatus] = [IntervalStatus.ON] * 48
+            for slot in day_slots_raw:
+                if not isinstance(slot, dict):
+                    continue
+                s_type = slot.get("type")
+                if s_type == "Definite":
+                    st_enum = IntervalStatus.OFF
+                elif s_type == "NotPlanned":
+                    st_enum = IntervalStatus.ON
+                else:
+                    st_enum = IntervalStatus.MAYBE
+                try:
+                    start_idx = max(0, int(slot.get("start", 0)) // 30)
+                    end_idx = min(48, (int(slot.get("end", 0)) + 29) // 30)
+                except (TypeError, ValueError):
+                    continue
+                for idx in range(start_idx, end_idx):
+                    statuses[idx] = st_enum
+
+            intervals: List[TimelineInterval] = []
+            for idx, st_enum in enumerate(statuses):
+                st, et = Normalizer.format_interval_times(idx)
+                intervals.append(
+                    TimelineInterval(
+                        slot_index=idx,
+                        start_time=st,
+                        end_time=et,
+                        status=st_enum,
+                    )
+                )
+
+            groups[f"GPV{sgid}"] = SubgroupSchedule(
+                group_id=gid,
+                subgroup_id=sgid,
+                slots=intervals,
             )
 
-        # Fallback to local mock template tagged with yasno_api
-        mock_resp = await self._fetch_tier5_mock(reg_str)
-        payload = mock_resp.model_dump()
-        payload["data_source"] = "yasno_api"
-        payload["stale"] = False
-        return RegionalScheduleResponse(**payload)
+        if not groups:
+            raise ValueError(f"Tier 3 YASNO produced no group schedules for {reg_str} on {selected_date}")
+
+        return RegionalScheduleResponse(
+            region_id=reg_str,
+            region_name=REGION_NAMES.get(reg_enum, reg_str),
+            date=selected_date,
+            updated_at=latest_updated or now_dt.isoformat(),
+            is_emergency=False,
+            emergency_message=None,
+            data_source="yasno_api",
+            stale=False,
+            available_dates=available_dates,
+            groups=groups,
+        )
 
     async def _fetch_tier4_cache(self, region: Union[DSORegion, str]) -> Optional[RegionalScheduleResponse]:
         """Tier 4: SQLite schedule cache with <= 48h validity window."""
@@ -646,6 +742,20 @@ class ScraperCascade:
         except Exception as exc:
             logger.warning("Failed to save schedule to cache for %s: %s", region_str, exc)
 
+    REGION_PIPELINES: Dict[str, List[str]] = {
+        "kyiv": ["tier1", "tier2", "tier3", "tier4", "tier5"],
+        "dnipro": ["tier1", "tier2", "tier3", "tier4", "tier5"],
+        "kyiv-region": ["tier1", "tier2", "tier4", "tier5"],
+        "odesa": ["tier1", "tier2", "tier4", "tier5"],
+    }
+
+    @staticmethod
+    def _resp_date(resp: Any) -> str:
+        val = getattr(resp, "date", None)
+        if val is None and isinstance(resp, dict):
+            val = resp.get("date")
+        return str(val or "")
+
     async def get_schedule(
         self,
         region: Union[DSORegion, str],
@@ -653,59 +763,118 @@ class ScraperCascade:
         target_date: Optional[str] = None,
     ) -> Union[RegionalScheduleResponse, DailySchedule, Dict[str, Any]]:
         """
-        Execute 5-Tier Fallback Cascade to retrieve schedule.
-        When group is None, returns complete RegionalScheduleResponse.
-        When group is specified, extracts group and returns DailySchedule.
+        Execute per-region resilient retrieval cascade.
+        - kyiv / dnipro:   Tier 1 (Direct) -> Tier 2 (GitHub mirrors) -> Tier 3 (YASNO API) -> Tier 4 (Cache) -> Tier 5 (Mock)
+        - kyiv-region / odesa: Tier 1 (Direct) -> Tier 2 (GitHub mirrors) -> Tier 4 (Cache) -> Tier 5 (Mock)
+        Stops immediately once a tier returns a fresh schedule matching target_date (or today in Europe/Kyiv).
+        If a network tier returns a stale date, keeps the freshest stale result and continues to the next network tier.
         """
         reg_str = self._normalize_region_str(region)
+        pipeline = self.REGION_PIPELINES.get(reg_str, ["tier1", "tier2", "tier4", "tier5"])
+        desired_date = target_date or datetime.now(KYIV_TZ).strftime("%Y-%m-%d")
+
         resp: Optional[Union[RegionalScheduleResponse, Dict[str, Any]]] = None
+        best_stale: Optional[Union[RegionalScheduleResponse, Dict[str, Any]]] = None
 
-        # Tier 1: Direct TLS scrape (if enabled and circuit breaker is CLOSED)
-        if self.enable_direct_scrape and not self.circuit_breaker.is_open():
-            try:
-                logger.info("Attempting Tier 1 (Direct TLS scrape) for %s", reg_str)
-                resp = await self._fetch_tier1_direct(reg_str)
-                if target_date is None:
-                    await self._save_to_cache(reg_str, resp)
-            except Exception as e:
-                logger.warning("Tier 1 failed for %s: %s", reg_str, e)
-        else:
-            logger.info("CircuitBreaker is OPEN; bypassing Tier 1 for %s", reg_str)
+        def _record_candidate(candidate: Union[RegionalScheduleResponse, Dict[str, Any]]) -> bool:
+            nonlocal best_stale
+            cand_date = self._resp_date(candidate)
+            if cand_date == desired_date:
+                return True
+            if best_stale is None or cand_date > self._resp_date(best_stale):
+                best_stale = candidate
+            return False
 
-        # Tier 2: Community Mirror (fallback from Tier 1)
-        if resp is None:
-            try:
-                logger.info("Attempting Tier 2 (GitHub mirror) for %s", reg_str)
-                if target_date is not None:
-                    resp = await self._fetch_tier2_mirror(reg_str, target_date=target_date)
+        for step in pipeline:
+            if step == "tier1":
+                if self.enable_direct_scrape and not self.circuit_breaker.is_open():
+                    try:
+                        logger.info("Attempting Tier 1 (Direct TLS scrape) for %s", reg_str)
+                        candidate = await self._fetch_tier1_direct(reg_str)
+                        if _record_candidate(candidate):
+                            resp = candidate
+                            if target_date is None:
+                                await self._save_to_cache(reg_str, resp)
+                            break
+                        logger.info(
+                            "Tier 1 returned stale schedule (%s < %s) for %s; continuing pipeline",
+                            self._resp_date(candidate),
+                            desired_date,
+                            reg_str,
+                        )
+                    except Exception as e:
+                        logger.warning("Tier 1 failed for %s: %s", reg_str, e)
                 else:
-                    resp = await self._fetch_tier2_mirror(reg_str)
-                    await self._save_to_cache(reg_str, resp)
-            except Exception as e:
-                logger.warning("Tier 2 failed for %s: %s", reg_str, e)
+                    logger.info("CircuitBreaker is OPEN; bypassing Tier 1 for %s", reg_str)
 
-        # Tier 3: YASNO Retail API (kyiv & dnipro only)
-        if resp is None and reg_str in ("kyiv", "dnipro"):
-            try:
-                logger.info("Attempting Tier 3 (YASNO retail API) for %s", reg_str)
-                resp = await self._fetch_tier3_yasno(reg_str)
-                if target_date is None:
-                    await self._save_to_cache(reg_str, resp)
-            except Exception as e:
-                logger.warning("Tier 3 failed for %s: %s", reg_str, e)
+            elif step == "tier2":
+                try:
+                    logger.info("Attempting Tier 2 (GitHub mirror) for %s", reg_str)
+                    if target_date is not None:
+                        candidate = await self._fetch_tier2_mirror(reg_str, target_date=target_date)
+                    else:
+                        candidate = await self._fetch_tier2_mirror(reg_str)
+                    if _record_candidate(candidate):
+                        resp = candidate
+                        if target_date is None:
+                            await self._save_to_cache(reg_str, resp)
+                        break
+                    logger.info(
+                        "Tier 2 returned stale schedule (%s < %s) for %s; continuing pipeline",
+                        self._resp_date(candidate),
+                        desired_date,
+                        reg_str,
+                    )
+                except Exception as e:
+                    logger.warning("Tier 2 failed for %s: %s", reg_str, e)
 
-        # Tier 4: SQLite Cache (SWR window <= 48 hours)
-        if resp is None:
-            try:
-                logger.info("Attempting Tier 4 (SQLite Cache) for %s", reg_str)
-                resp = await self._fetch_tier4_cache(reg_str)
-            except Exception as e:
-                logger.warning("Tier 4 failed for %s: %s", reg_str, e)
+            elif step == "tier3":
+                try:
+                    logger.info("Attempting Tier 3 (YASNO retail API) for %s", reg_str)
+                    if target_date is not None:
+                        candidate = await self._fetch_tier3_yasno(reg_str, target_date=target_date)
+                    else:
+                        candidate = await self._fetch_tier3_yasno(reg_str)
+                    if _record_candidate(candidate):
+                        resp = candidate
+                        if target_date is None:
+                            await self._save_to_cache(reg_str, resp)
+                        break
+                    logger.info(
+                        "Tier 3 returned stale schedule (%s < %s) for %s; continuing pipeline",
+                        self._resp_date(candidate),
+                        desired_date,
+                        reg_str,
+                    )
+                except Exception as e:
+                    logger.warning("Tier 3 failed for %s: %s", reg_str, e)
 
-        # Tier 5: Deterministic Mock Fixture
-        if resp is None:
-            logger.info("Falling back to Tier 5 (Deterministic Mock Fixture) for %s", reg_str)
-            resp = await self._fetch_tier5_mock(reg_str)
+            elif step == "tier4":
+                if best_stale is not None:
+                    resp = best_stale
+                    if target_date is None:
+                        await self._save_to_cache(reg_str, resp)
+                    break
+                try:
+                    logger.info("Attempting Tier 4 (SQLite Cache) for %s", reg_str)
+                    resp = await self._fetch_tier4_cache(reg_str)
+                    if resp is not None:
+                        break
+                except Exception as e:
+                    logger.warning("Tier 4 failed for %s: %s", reg_str, e)
+
+            elif step == "tier5":
+                if best_stale is not None:
+                    resp = best_stale
+                    if target_date is None:
+                        await self._save_to_cache(reg_str, resp)
+                    break
+                logger.info("Falling back to Tier 5 (Deterministic Mock Fixture) for %s", reg_str)
+                resp = await self._fetch_tier5_mock(reg_str)
+                break
+
+        if resp is None and best_stale is not None:
+            resp = best_stale
 
         # If a specific group was requested, extract and return DailySchedule
         if group is not None:
