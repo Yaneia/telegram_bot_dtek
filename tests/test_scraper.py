@@ -708,6 +708,79 @@ class TestScraperTier2(unittest.TestCase):
         t5_mock.assert_not_called()
         self.assertEqual(_extract_source(res), "github_mirror")
 
+    def test_tier3_yasno_detects_emergency_shutdowns(self) -> None:
+        """Tier 3 returns EMERGENCY slots when YASNO reports EmergencyShutdowns."""
+        yasno_json = {
+            "14.1": {
+                "today": {
+                    "date": "2027-01-01T00:00:00+02:00",
+                    "status": "EmergencyShutdowns",
+                    "slots": [],
+                },
+                "tomorrow": {
+                    "date": "2027-01-02T00:00:00+02:00",
+                    "status": "WaitingForSchedule",
+                    "slots": [],
+                },
+                "updatedOn": "2027-01-01T14:00:00+00:00",
+            }
+        }
+        resp = MagicMock()
+        resp.raise_for_status = MagicMock()
+        resp.json = MagicMock(return_value=yasno_json)
+
+        fake_client = MagicMock()
+        fake_client.get = AsyncMock(return_value=resp)
+        fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+        fake_client.__aexit__ = AsyncMock(return_value=False)
+
+        fake_httpx = MagicMock()
+        fake_httpx.AsyncClient = MagicMock(return_value=fake_client)
+
+        scraper_cls = _get_scraper_class()
+        scraper = scraper_cls() if isinstance(scraper_cls, type) else scraper_cls
+        with patch("bot.services.scraper._HTTPX_AVAILABLE", True), \
+             patch("bot.services.scraper.httpx", fake_httpx):
+            res = asyncio.run(scraper._fetch_tier3_yasno("dnipro"))
+
+        self.assertTrue(res.is_emergency)
+        self.assertIn("Екстрені відключення", res.emergency_message or "")
+        self.assertEqual(res.groups["GPV14.1"].slots[0].status.value, "EMERGENCY")
+        self.assertEqual(len(res.groups["GPV14.1"].slots), 48)
+
+    def test_tier2_mirror_detects_emergency_from_attention_text(self) -> None:
+        """Tier 2 marks is_emergency=True when attention.text reports emergency outages."""
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo("Europe/Kyiv")
+        ts_today = str(int(datetime(2027, 1, 1, 0, 0, tzinfo=tz).timestamp()))
+        hours = {str(h): "yes" for h in range(1, 25)}
+        payload = {
+            "lastUpdated": "2027-01-01T14:00:00.000Z",
+            "attention": {"text": "Екстрені відключення. Плановий графік не діє."},
+            "fact": {"data": {ts_today: {"GPV14.1": hours}}, "update": None},
+        }
+        resp = MagicMock()
+        resp.raise_for_status = MagicMock()
+        resp.json = MagicMock(return_value=payload)
+
+        fake_client = MagicMock()
+        fake_client.get = AsyncMock(return_value=resp)
+        fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+        fake_client.__aexit__ = AsyncMock(return_value=False)
+
+        fake_httpx = MagicMock()
+        fake_httpx.AsyncClient = MagicMock(return_value=fake_client)
+
+        scraper_cls = _get_scraper_class()
+        scraper = scraper_cls() if isinstance(scraper_cls, type) else scraper_cls
+        with patch("bot.services.scraper._HTTPX_AVAILABLE", True), \
+             patch("bot.services.scraper.httpx", fake_httpx):
+            res = asyncio.run(scraper._fetch_tier2_mirror("dnipro"))
+
+        self.assertTrue(res.is_emergency)
+        self.assertIn("Екстрені відключення", res.emergency_message or "")
+
 
 if __name__ == "__main__":
     unittest.main()

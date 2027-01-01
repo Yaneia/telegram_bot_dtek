@@ -771,17 +771,19 @@ class NotifierService:
         if hasattr(self.db, "cache") and hasattr(self.db.cache, "get_cache"):
             return await self.db.cache.get_cache(cache_key)
         rows = await self._execute_query(
-            "SELECT region_code, schedule_date, payload_json, payload_hash FROM schedule_cache WHERE region_code = ?;",
+            "SELECT region_code, schedule_date, payload_json, payload_hash, is_emergency FROM schedule_cache WHERE region_code = ?;",
             (cache_key,),
         )
         if not rows:
             return None
         row = rows[0]
+        has_keys = isinstance(row, dict) or hasattr(row, "keys")
         return {
-            "region_code": row["region_code"] if isinstance(row, dict) or hasattr(row, "keys") else row[0],
-            "schedule_date": row["schedule_date"] if isinstance(row, dict) or hasattr(row, "keys") else row[1],
-            "payload_json": row["payload_json"] if isinstance(row, dict) or hasattr(row, "keys") else row[2],
-            "payload_hash": row["payload_hash"] if isinstance(row, dict) or hasattr(row, "keys") else row[3],
+            "region_code": row["region_code"] if has_keys else row[0],
+            "schedule_date": row["schedule_date"] if has_keys else row[1],
+            "payload_json": row["payload_json"] if has_keys else row[2],
+            "payload_hash": row["payload_hash"] if has_keys else row[3],
+            "is_emergency": bool(row["is_emergency"]) if has_keys else (bool(row[4]) if len(row) > 4 else False),
         }
 
     async def _set_cache_record(self, cache_key: str, meta: Dict[str, Any]) -> None:
@@ -1058,6 +1060,72 @@ class NotifierService:
 
         return notifications_sent
 
+    async def _notify_emergency_status(
+        self,
+        region: str,
+        schedule_date: str,
+        groups: Dict[str, Any],
+        is_emergency: bool,
+        emergency_message: Optional[str],
+        current_time: datetime,
+    ) -> int:
+        """Broadcast emergency outage start/end alerts to subscribers in region."""
+        notifications_sent = 0
+        seen_targets: set[Tuple[Any, Any]] = set()
+        state_hash = f"emergency:{int(is_emergency)}:{schedule_date}"
+        target_time_str = f"{schedule_date} 00:00:00"
+
+        for g_key in groups.keys():
+            norm_sub = re.sub(r"^GPV", "", str(g_key), flags=re.IGNORECASE).strip()
+            subscribers = await self._get_subscribers(region, norm_sub)
+            for sub in subscribers:
+                try:
+                    uid = sub["user_id"]
+                    cid = sub["chat_id"]
+                    snum = sub["slot_number"]
+                    tid = sub.get("thread_id")
+                    alias = (sub.get("alias") or "").strip()
+
+                    target_key = (cid, tid)
+                    if target_key in seen_targets:
+                        continue
+
+                    notify_change, silent_start, silent_end = await self._get_user_notify_settings(uid)
+                    if not notify_change:
+                        continue
+                    if not is_emergency and is_in_silent_hours(current_time, silent_start, silent_end):
+                        continue
+
+                    if await self._is_notification_sent(
+                        uid, snum, "emergency_status", target_time_str, hash_sent=state_hash
+                    ):
+                        continue
+
+                    label = f"{alias}: Черга {norm_sub}" if alias else f"Черга {norm_sub}"
+                    if is_emergency:
+                        detail = emergency_message or "Екстрені відключення. Плановий графік не діє."
+                        msg = f"🚨 <b>[{label}]</b>\n{detail}"
+                    else:
+                        msg = f"✅ <b>[{label}]</b>\nЕкстрені відключення скасовано. Діє плановий графік."
+
+                    await self.rate_limiter.acquire()
+                    sent = await self._send_telegram_message(cid, msg, user_id=uid, thread_id=tid)
+                    if sent:
+                        seen_targets.add(target_key)
+                        await self._record_notification(
+                            user_id=uid,
+                            slot_number=snum,
+                            event_type="emergency_status",
+                            target_time_str=target_time_str,
+                            hash_sent=state_hash,
+                            target_slot_index=0,
+                        )
+                        notifications_sent += 1
+                except Exception as sub_exc:
+                    logger.warning("Error notifying subscriber %s for emergency status: %s", sub.get("user_id"), sub_exc)
+
+        return notifications_sent
+
     async def _process_region_schedule(
         self,
         region: str,
@@ -1103,6 +1171,22 @@ class NotifierService:
             else cached_record.get("payload_json", "{}")
         )
 
+        cached_is_emergency = bool(
+            cached_record.is_emergency
+            if hasattr(cached_record, "is_emergency")
+            else cached_record.get("is_emergency", False)
+        )
+        emergency_sent = 0
+        if not is_tomorrow and cached_is_emergency != meta["is_emergency"]:
+            emergency_sent = await self._notify_emergency_status(
+                region=region,
+                schedule_date=meta["schedule_date"],
+                groups=meta["groups"],
+                is_emergency=meta["is_emergency"],
+                emergency_message=meta["emergency_message"],
+                current_time=current_time,
+            )
+
         if cached_date != meta["schedule_date"]:
             sent = await self._notify_new_schedule(
                 region=region,
@@ -1113,10 +1197,12 @@ class NotifierService:
                 is_tomorrow=is_tomorrow,
             )
             await self._set_cache_record(cache_key, meta)
-            return sent
+            return emergency_sent + sent
 
         if meta["payload_hash"] == cached_hash:
-            return 0
+            if emergency_sent > 0:
+                await self._set_cache_record(cache_key, meta)
+            return emergency_sent
 
         old_data = json.loads(cached_json) if isinstance(cached_json, str) else cached_json
         old_groups = old_data.get("groups", {}) if isinstance(old_data, dict) else {}
@@ -1130,7 +1216,7 @@ class NotifierService:
             is_tomorrow=is_tomorrow,
         )
         await self._set_cache_record(cache_key, meta)
-        return sent
+        return emergency_sent + sent
 
     async def check_schedule_diffs(self, current_time: datetime) -> int:
         """

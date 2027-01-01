@@ -463,6 +463,20 @@ class ScraperCascade:
         if isinstance(data, dict) and isinstance(data.get("fact"), dict):
             fact_update = data["fact"].get("update") or data["fact"].get("updateFact")
 
+        is_emergency = bool(data.get("is_emergency", False)) if isinstance(data, dict) else False
+        emergency_message = data.get("emergency_message") if isinstance(data, dict) else None
+        if not is_emergency and isinstance(data, dict):
+            attention = data.get("attention")
+            att_text = attention.get("text") if isinstance(attention, dict) else (attention if isinstance(attention, str) else None)
+            if isinstance(att_text, str) and att_text.strip():
+                low = att_text.lower()
+                if (
+                    any(kw in low for kw in ("екстрені", "аварійні", "аварію"))
+                    and not any(neg in low for neg in ("відновлено", "не діють", "скасовано"))
+                ):
+                    is_emergency = True
+                    emergency_message = emergency_message or att_text.strip()
+
         return RegionalScheduleResponse(
             region_id=reg_str,
             region_name=REGION_NAMES.get(reg_enum, reg_str),
@@ -472,8 +486,8 @@ class ScraperCascade:
                 or (data.get("updated_at") or data.get("lastUpdated") if isinstance(data, dict) else None)
                 or now_dt.isoformat()
             ),
-            is_emergency=data.get("is_emergency", False) if isinstance(data, dict) else False,
-            emergency_message=data.get("emergency_message") if isinstance(data, dict) else None,
+            is_emergency=is_emergency,
+            emergency_message=emergency_message,
             data_source="github_mirror",
             stale=False,
             available_dates=available_dates,
@@ -522,15 +536,21 @@ class ScraperCascade:
         today_str = now_dt.strftime("%Y-%m-%d")
         desired_date = target_date or today_str
 
-        # Collect available ScheduleApplies dates across groups
+        # Collect available ScheduleApplies dates and detect EmergencyShutdowns across groups
         available_dates: List[str] = []
         latest_updated: Optional[str] = None
+        is_emergency = False
+        emergency_message: Optional[str] = None
         for info in data.values():
             if not isinstance(info, dict):
                 continue
             upd = info.get("updatedOn")
             if isinstance(upd, str) and (latest_updated is None or upd > latest_updated):
                 latest_updated = upd
+            today_obj = info.get("today")
+            if isinstance(today_obj, dict) and today_obj.get("status") == "EmergencyShutdowns":
+                is_emergency = True
+                emergency_message = "Екстрені відключення. Плановий графік не діє."
             for day_key in ("today", "tomorrow"):
                 day_obj = info.get(day_key)
                 if (
@@ -545,6 +565,41 @@ class ScraperCascade:
 
         available_dates.sort()
         if not available_dates:
+            if is_emergency:
+                em_groups: Dict[str, SubgroupSchedule] = {}
+                em_intervals = [
+                    TimelineInterval(
+                        slot_index=idx,
+                        start_time=Normalizer.format_interval_times(idx)[0],
+                        end_time=Normalizer.format_interval_times(idx)[1],
+                        status=IntervalStatus.EMERGENCY,
+                    )
+                    for idx in range(48)
+                ]
+                for group_key in data.keys():
+                    match = re.search(r"(?<!\d)(60|[1-5][0-9]|[1-9])\.([1-2])(?!\d)", str(group_key))
+                    if not match:
+                        continue
+                    gid = int(match.group(1))
+                    sgid = f"{match.group(1)}.{match.group(2)}"
+                    em_groups[f"GPV{sgid}"] = SubgroupSchedule(
+                        group_id=gid,
+                        subgroup_id=sgid,
+                        slots=list(em_intervals),
+                    )
+                if em_groups:
+                    return RegionalScheduleResponse(
+                        region_id=reg_str,
+                        region_name=REGION_NAMES.get(reg_enum, reg_str),
+                        date=today_str,
+                        updated_at=latest_updated or now_dt.isoformat(),
+                        is_emergency=True,
+                        emergency_message=emergency_message,
+                        data_source="yasno_api",
+                        stale=False,
+                        available_dates=[today_str],
+                        groups=em_groups,
+                    )
             raise ValueError(f"Tier 3 YASNO has no ScheduleApplies dates for {reg_str}")
 
         selected_date = desired_date if desired_date in available_dates else (
@@ -622,8 +677,8 @@ class ScraperCascade:
             region_name=REGION_NAMES.get(reg_enum, reg_str),
             date=selected_date,
             updated_at=latest_updated or now_dt.isoformat(),
-            is_emergency=False,
-            emergency_message=None,
+            is_emergency=is_emergency,
+            emergency_message=emergency_message,
             data_source="yasno_api",
             stale=False,
             available_dates=available_dates,
