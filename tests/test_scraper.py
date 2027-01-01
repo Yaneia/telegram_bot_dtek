@@ -565,6 +565,52 @@ class TestScraperTier2(unittest.TestCase):
                 except Exception as exc:
                     self.fail(f"Total network failure raised uncaught exception for region {reg}: {exc}")
 
+    def test_tier2_mirror_prefers_fresher_schedule(self) -> None:
+        """Tier 2 queries both mirrors and returns the one with the newer schedule date."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo("Europe/Kyiv")
+        ts_stale = str(int(datetime(2026, 12, 29, 0, 0, tzinfo=tz).timestamp()))
+        ts_fresh = str(int(datetime(2027, 1, 1, 0, 0, tzinfo=tz).timestamp()))
+        hours = {str(h): "yes" for h in range(1, 25)}
+
+        stale_payload = {
+            "lastUpdated": "2026-12-29T14:31:00.000Z",
+            "fact": {"data": {ts_stale: {"GPV14.1": hours}}, "update": "29.12.2026 16:31"},
+        }
+        fresh_payload = {
+            "lastUpdated": "2026-12-31T22:16:17.835Z",
+            "fact": {"data": {ts_fresh: {"GPV14.1": hours}}, "update": None},
+        }
+
+        def make_resp(payload: Dict[str, Any]) -> MagicMock:
+            resp = MagicMock()
+            resp.raise_for_status = MagicMock()
+            resp.json = MagicMock(return_value=payload)
+            return resp
+
+        async def fake_get(url: str) -> MagicMock:
+            if "Yaneia/telegram_bot_dtek" in url:
+                return make_resp(stale_payload)
+            return make_resp(fresh_payload)
+
+        fake_client = MagicMock()
+        fake_client.get = AsyncMock(side_effect=fake_get)
+        fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+        fake_client.__aexit__ = AsyncMock(return_value=False)
+
+        fake_httpx = MagicMock()
+        fake_httpx.AsyncClient = MagicMock(return_value=fake_client)
+        scraper_cls = _get_scraper_class()
+        scraper = scraper_cls() if isinstance(scraper_cls, type) else scraper_cls
+        with patch("bot.services.scraper._HTTPX_AVAILABLE", True), \
+             patch("bot.services.scraper.httpx", fake_httpx):
+            res = asyncio.run(scraper._fetch_tier2_mirror("dnipro"))
+
+        self.assertEqual(res.date, "2027-01-01")
+        self.assertEqual(res.updated_at, "2026-12-31T22:16:17.835Z")
+
 
 if __name__ == "__main__":
     unittest.main()

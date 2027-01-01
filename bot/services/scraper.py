@@ -332,22 +332,68 @@ class ScraperCascade:
         if not _HTTPX_AVAILABLE or httpx is None:
             raise RuntimeError("httpx is not installed; Tier 2 mirror unavailable")
 
+        async def _fetch_candidate(client: Any, url: str) -> Optional[Dict[str, Any]]:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            candidate = resp.json()
+            if isinstance(candidate, dict) and (
+                candidate.get("fact") or candidate.get("preset") or candidate.get("groups") or candidate.get("schedule")
+            ):
+                return candidate
+            return None
+
+        def _candidate_freshness(candidate: Dict[str, Any]) -> tuple[int, str, float]:
+            dates: List[str] = []
+            if isinstance(candidate.get("date"), str):
+                dates.append(candidate["date"])
+            fact_block = candidate.get("fact") if isinstance(candidate.get("fact"), dict) else {}
+            fact_data = fact_block.get("data") if isinstance(fact_block.get("data"), dict) else {}
+            for k in fact_data.keys():
+                try:
+                    dates.append(datetime.fromtimestamp(int(k), tz=KYIV_TZ).strftime("%Y-%m-%d"))
+                except (ValueError, TypeError, OSError):
+                    continue
+
+            has_target = 1 if (target_date and target_date in dates) else 0
+            max_date = max(dates) if dates else ""
+
+            updated_ts = 0.0
+            raw_updated = (
+                candidate.get("lastUpdated")
+                or candidate.get("updated_at")
+                or fact_block.get("update")
+                or fact_block.get("updateFact")
+            )
+            if isinstance(raw_updated, str) and raw_updated.strip():
+                val = raw_updated.strip()
+                try:
+                    updated_ts = datetime.fromisoformat(val.replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    try:
+                        updated_ts = datetime.strptime(val, "%d.%m.%Y %H:%M").replace(tzinfo=KYIV_TZ).timestamp()
+                    except ValueError:
+                        updated_ts = 0.0
+
+            return (has_target, max_date, updated_ts)
+
         data = None
+        best_rank: Optional[tuple[int, str, float]] = None
         last_exc: Optional[Exception] = None
         async with httpx.AsyncClient(timeout=4.0) as client:
-            for url in urls:
-                try:
-                    resp = await client.get(url)
-                    resp.raise_for_status()
-                    candidate = resp.json()
-                    if isinstance(candidate, dict) and (
-                        candidate.get("fact") or candidate.get("preset") or candidate.get("groups") or candidate.get("schedule")
-                    ):
-                        data = candidate
-                        break
-                except Exception as exc:
-                    last_exc = exc
+            results = await asyncio.gather(
+                *(_fetch_candidate(client, url) for url in urls),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, Exception):
+                    last_exc = result
                     continue
+                if result is None:
+                    continue
+                rank = _candidate_freshness(result)
+                if best_rank is None or rank > best_rank:
+                    best_rank = rank
+                    data = result
 
         if data is None:
             raise last_exc or RuntimeError(f"All Tier 2 mirrors failed for {reg_str}")
