@@ -743,8 +743,8 @@ class ScraperCascade:
             logger.warning("Failed to save schedule to cache for %s: %s", region_str, exc)
 
     REGION_PIPELINES: Dict[str, List[str]] = {
-        "kyiv": ["tier1", "tier2", "tier3", "tier4", "tier5"],
-        "dnipro": ["tier1", "tier2", "tier3", "tier4", "tier5"],
+        "kyiv": ["tier3", "tier1", "tier2", "tier4", "tier5"],
+        "dnipro": ["tier3", "tier1", "tier2", "tier4", "tier5"],
         "kyiv-region": ["tier1", "tier2", "tier4", "tier5"],
         "odesa": ["tier1", "tier2", "tier4", "tier5"],
     }
@@ -764,7 +764,7 @@ class ScraperCascade:
     ) -> Union[RegionalScheduleResponse, DailySchedule, Dict[str, Any]]:
         """
         Execute per-region resilient retrieval cascade.
-        - kyiv / dnipro:   Tier 1 (Direct) -> Tier 2 (GitHub mirrors) -> Tier 3 (YASNO API) -> Tier 4 (Cache) -> Tier 5 (Mock)
+        - kyiv / dnipro:   Tier 3 (YASNO API) -> Tier 1 (Direct) -> Tier 2 (GitHub mirrors) -> Tier 4 (Cache) -> Tier 5 (Mock)
         - kyiv-region / odesa: Tier 1 (Direct) -> Tier 2 (GitHub mirrors) -> Tier 4 (Cache) -> Tier 5 (Mock)
         Stops immediately once a tier returns a fresh schedule matching target_date (or today in Europe/Kyiv).
         If a network tier returns a stale date, keeps the freshest stale result and continues to the next network tier.

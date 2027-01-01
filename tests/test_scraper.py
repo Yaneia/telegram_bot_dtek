@@ -139,7 +139,7 @@ class TestScraperTier1(unittest.TestCase):
              patch.object(scraper, "_fetch_tier4_cache", tier4_mock, create=True), \
              patch.object(scraper, "_fetch_tier5_mock", tier5_mock, create=True):
 
-            res = asyncio.run(scrape_fn("kyiv"))
+            res = asyncio.run(scrape_fn("kyiv-region"))
             self.assertIsNotNone(res)
             tier1_mock.assert_called_once()
             tier2_mock.assert_not_called()
@@ -180,7 +180,7 @@ class TestScraperTier1(unittest.TestCase):
              patch.object(scraper, "_fetch_tier4_cache", tier4_mock, create=True), \
              patch.object(scraper, "_fetch_tier5_mock", tier5_mock, create=True):
 
-            res = asyncio.run(scrape_fn("kyiv"))
+            res = asyncio.run(scrape_fn("kyiv-region"))
             self.assertIsNotNone(res)
             tier1_mock.assert_called_once()
             tier2_mock.assert_called_once()
@@ -223,9 +223,9 @@ class TestScraperTier1(unittest.TestCase):
 
             res = asyncio.run(scrape_fn("kyiv"))
             self.assertIsNotNone(res)
-            tier1_mock.assert_called_once()
-            tier2_mock.assert_called_once()
             tier3_mock.assert_called_once()
+            tier1_mock.assert_not_called()
+            tier2_mock.assert_not_called()
             tier4_mock.assert_not_called()
             tier5_mock.assert_not_called()
             self.assertEqual(_extract_source(res), "yasno_api")
@@ -396,7 +396,7 @@ class TestScraperTier2(unittest.TestCase):
         with patch.object(scraper, "_fetch_tier1_direct", tier1_mock, create=True), \
              patch.object(scraper, "_fetch_tier2_mirror", tier2_mock, create=True):
 
-            res = asyncio.run(scrape_fn("kyiv"))
+            res = asyncio.run(scrape_fn("kyiv-region"))
             self.assertIsNotNone(res)
             # Tier 1 MUST be bypassed when circuit breaker is active
             if cb is not None and cb.is_open():
@@ -676,23 +676,23 @@ class TestScraperTier2(unittest.TestCase):
         self.assertEqual(slots[5].status.value, "OFF")   # 02:30-03:00
         self.assertEqual(slots[6].status.value, "ON")    # 03:00-03:30
 
-    def test_per_region_pipeline_stale_tier2_continues_to_tier3_for_dnipro(self) -> None:
-        """For dnipro, stale Tier 2 schedule continues to Tier 3 YASNO and returns fresh data."""
+    def test_per_region_pipeline_stale_tier3_continues_to_tier2_for_dnipro(self) -> None:
+        """For dnipro, YASNO Tier 3 runs first; if stale, pipeline continues to Tier 1/2."""
         from zoneinfo import ZoneInfo
 
         today_str = datetime.now(ZoneInfo("Europe/Kyiv")).strftime("%Y-%m-%d")
-        stale_t2 = dict(MOCK_DNIPRO_RAW)
-        stale_t2["date"] = "2026-12-29"
-        stale_t2["data_source"] = "github_mirror"
+        stale_t3 = dict(MOCK_DNIPRO_RAW)
+        stale_t3["date"] = "2026-12-29"
+        stale_t3["data_source"] = "yasno_api"
 
-        fresh_t3 = dict(MOCK_DNIPRO_RAW)
-        fresh_t3["date"] = today_str
-        fresh_t3["data_source"] = "yasno_api"
+        fresh_t2 = dict(MOCK_DNIPRO_RAW)
+        fresh_t2["date"] = today_str
+        fresh_t2["data_source"] = "github_mirror"
 
         scraper_cls = _get_scraper_class()
         scraper = scraper_cls(enable_direct_scrape=False)
-        t2_mock = AsyncMock(return_value=stale_t2)
-        t3_mock = AsyncMock(return_value=fresh_t3)
+        t2_mock = AsyncMock(return_value=fresh_t2)
+        t3_mock = AsyncMock(return_value=stale_t3)
         t4_mock = AsyncMock()
         t5_mock = AsyncMock()
 
@@ -702,11 +702,11 @@ class TestScraperTier2(unittest.TestCase):
              patch.object(scraper, "_fetch_tier5_mock", t5_mock):
             res = asyncio.run(scraper.get_schedule("dnipro"))
 
-        t2_mock.assert_called_once()
         t3_mock.assert_called_once()
+        t2_mock.assert_called_once()
         t4_mock.assert_not_called()
         t5_mock.assert_not_called()
-        self.assertEqual(_extract_source(res), "yasno_api")
+        self.assertEqual(_extract_source(res), "github_mirror")
 
 
 if __name__ == "__main__":
