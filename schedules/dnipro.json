@@ -7308,10 +7308,9 @@
     "updateFact": "29.12.2026 16:31"
   },
   "lastUpdateStatus": {
-    "status": "parsed",
-    "ok": true,
-    "source": "yasno_api",
-    "fallbackFrom": "No DisconSchedule found in HTML (810 bytes)",
-    "at": "2027-01-01T22:14:22.449Z"
+    "status": "error",
+    "ok": false,
+    "message": "YASNO HTTP 502",
+    "at": "2027-01-02T10:15:27.814Z"
   }
 }
